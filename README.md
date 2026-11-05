@@ -1,0 +1,70 @@
+# OpenGlow
+
+Open-source ambilight for **Robobloq / DX Light / QuikLight** USB LED strips
+(USB HID `1A86:FE07`) — a lightweight, fast replacement for the vendor's DX Light app.
+
+* **No frame drops in games.** Screen capture uses DXGI Desktop Duplication: the
+  frame stays on the GPU, is downscaled there with mipmaps, and only a tiny
+  image (~160×90) is read back. DX Light copies the whole desktop through GDI
+  up to ~100 times per second, which is what makes games stutter.
+* **One colour per LED** instead of one per 16×9 grid cell, averaged in linear
+  light, with frame-rate independent smoothing.
+* **White stays white.** A strip-wide power budget replaces DX Light's
+  per-LED limit that turns white into grey.
+* **Letterbox detection**, saturation, gamma, black level, white balance,
+  game/movie presets, static colour, tray icon.
+* ~10 MB, written in Rust with a [Tauri](https://tauri.app) UI.
+
+Status: Windows works. Linux (PipeWire / Hyprland) is planned — the capture
+backend is behind a trait, everything else is already cross-platform.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `crates/openglow-core` | Protocol, HID device, LED layout, colour pipeline, sync engine (platform independent) |
+| `crates/openglow-capture` | Screen capture backends (`dxgi.rs` for Windows) |
+| `app/` | Tauri app: `src-tauri/` (Rust shell) and `src/` (TypeScript UI) |
+| `docs/` | Protocol and DX Light analysis notes |
+| `tools/hidtest/` | Small Node.js scripts used to verify the protocol on hardware |
+
+## Building (Windows)
+
+Requirements: [Rust](https://rustup.rs) (stable, MSVC), Node.js 20+, Visual Studio
+Build Tools with the C++ workload, and WebView2 (preinstalled on Windows 11).
+
+```bash
+cd app
+npm install
+npm run tauri dev      # development
+npm run tauri build    # release build + NSIS installer in target/release/bundle
+```
+
+Run the tests and a headless end-to-end check:
+
+```bash
+cargo test --workspace
+cargo run --release -p openglow-capture --example sync -- 20
+```
+
+Quit DX Light first: both apps would fight over the strip.
+
+## Supported hardware
+
+Tested with the DX Light "PC SYNC Backlight" (device id `000603`, 63 LEDs,
+firmware 1.8.2). Other strips on the same Robobloq platform (`1A86:FE07`)
+should work; adjust the LED layout in the **Layout** tab and use the test
+pattern to check it.
+
+## Protocol
+
+See [`docs/DXLight-reverse-engineering.md`](docs/DXLight-reverse-engineering.md).
+In short: HID output reports of 64 bytes (report id 0), packets
+`"SC" | len u16BE | seq | 0x80 | [start, R, G, B, end]… | sum mod 256`.
+
+The protocol was re-implemented from observation for interoperability; no
+vendor code is included in this repository.
+
+## License
+
+MIT

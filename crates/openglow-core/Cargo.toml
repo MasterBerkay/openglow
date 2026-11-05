@@ -1,0 +1,13 @@
+[package]
+name = "openglow-core"
+description = "Protocol, device, layout and colour pipeline for Robobloq/DX Light USB LED strips"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hidapi = "2.6"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+log.workspace = true

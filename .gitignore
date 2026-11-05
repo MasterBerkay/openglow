@@ -1,0 +1,17 @@
+# Rust
+/target/
+
+# Node / Vite
+node_modules/
+/app/dist/
+
+# Tauri generated
+/app/src-tauri/gen/
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log
+Thumbs.db
+.DS_Store

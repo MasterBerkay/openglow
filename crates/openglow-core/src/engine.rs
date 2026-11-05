@@ -1,0 +1,293 @@
+//! Background loop: capture → colours → strip.
+//!
+//! Runs on its own thread. The UI talks to it through [`EngineHandle`]:
+//! settings updates go in over a channel, status comes out through a
+//! shared [`Status`] snapshot.
+
+use crate::color::{Frame, Processor};
+use crate::config::{Mode, Settings};
+use crate::device::Strip;
+use crate::protocol::{DeviceInfo, Rgb};
+use hidapi::HidApi;
+use serde::Serialize;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureError {
+    /// The capture has to be recreated (resolution change, UAC prompt, fullscreen switch …).
+    #[error("capture lost: {0}")]
+    Lost(String),
+    #[error("capture failed: {0}")]
+    Failed(String),
+}
+
+/// A platform screen capture. Created and used on the engine thread only.
+pub trait FrameSource {
+    /// Waits up to `timeout` for a new screen image. `Ok(None)` = screen unchanged.
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<Frame<'_>>, CaptureError>;
+}
+
+/// Creates frame sources on the engine thread (COM objects must stay there).
+pub trait SourceFactory: Send + 'static {
+    fn open(&self, monitor: Option<&str>) -> Result<Box<dyn FrameSource>, CaptureError>;
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Status {
+    pub connected: bool,
+    pub device: Option<DeviceInfo>,
+    pub capturing: bool,
+    /// Updates per second actually sent to the strip.
+    pub fps: f32,
+    /// Average CPU time per loop iteration (capture + colours + USB), in milliseconds.
+    pub frame_ms: f32,
+    /// New screen images received per second.
+    pub capture_fps: f32,
+    pub error: Option<String>,
+    /// Black bars currently being ignored.
+    pub crop: crate::color::Crop,
+    pub colors: Vec<Rgb>,
+}
+
+enum Command {
+    Update(Settings),
+    TestPattern(Duration),
+    Stop,
+}
+
+pub struct EngineHandle {
+    tx: Sender<Command>,
+    status: Arc<Mutex<Status>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl EngineHandle {
+    pub fn spawn(settings: Settings, factory: Box<dyn SourceFactory>) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let status = Arc::new(Mutex::new(Status::default()));
+        let st = status.clone();
+        let thread = thread::Builder::new()
+            .name("openglow-engine".into())
+            .spawn(move || run(settings, factory, rx, st))
+            .expect("spawn engine thread");
+        Self { tx, status, thread: Some(thread) }
+    }
+
+    pub fn update(&self, settings: Settings) {
+        let _ = self.tx.send(Command::Update(settings));
+    }
+
+    /// Shows the layout test pattern (left red, top green, right blue, bottom white).
+    pub fn test_pattern(&self, duration: Duration) {
+        let _ = self.tx.send(Command::TestPattern(duration));
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Turns the LEDs off and stops the thread.
+    pub fn stop(&mut self) {
+        let _ = self.tx.send(Command::Stop);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for EngineHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn test_pattern_colors(settings: &Settings) -> Vec<Rgb> {
+    use crate::layout::Side;
+    settings
+        .layout
+        .edges
+        .iter()
+        .flat_map(|e| {
+            let c = match e.side {
+                Side::Left => Rgb::new(255, 0, 0),
+                Side::Top => Rgb::new(0, 255, 0),
+                Side::Right => Rgb::new(0, 0, 255),
+                Side::Bottom => Rgb::new(255, 255, 255),
+            };
+            std::iter::repeat_n(c, e.count as usize)
+        })
+        .collect()
+}
+
+fn run(mut settings: Settings, factory: Box<dyn SourceFactory>, rx: Receiver<Command>, status: Arc<Mutex<Status>>) {
+    let mut api = match HidApi::new() {
+        Ok(api) => Some(api),
+        Err(e) => {
+            log::error!("hidapi init failed: {e}");
+            None
+        }
+    };
+    let mut strip: Option<Strip> = None;
+    let mut next_device_try = Instant::now();
+    let mut source: Option<Box<dyn FrameSource>> = None;
+    let mut next_source_try = Instant::now();
+    let mut proc = Processor::new(&settings);
+    let mut last_sent: Vec<Rgb> = Vec::new();
+    let mut last_send_at = Instant::now();
+    let mut test_until: Option<Instant> = None;
+    let mut last_tick = Instant::now();
+    let mut error: Option<String> = None;
+
+    // Rolling statistics for the status display.
+    let mut stat_window = Instant::now();
+    let mut sends = 0u32;
+    let mut work = Duration::ZERO;
+    let mut frames = 0u32;
+    let mut iterations = 0u32;
+    let (mut fps, mut frame_ms, mut capture_fps) = (0.0f32, 0.0f32, 0.0f32);
+
+    loop {
+        // --- commands -------------------------------------------------------
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                Command::Update(new) => {
+                    let new = new.sanitized();
+                    if new.monitor != settings.monitor || new.mode != Mode::Screen {
+                        source = None;
+                        next_source_try = Instant::now();
+                    }
+                    proc.configure(&new);
+                    settings = new;
+                    last_sent.clear(); // force a resend
+                }
+                Command::TestPattern(d) => {
+                    test_until = Some(Instant::now() + d);
+                    last_sent.clear();
+                }
+                Command::Stop => {
+                    if let Some(s) = &strip {
+                        let _ = s.set_leds(&vec![Rgb::BLACK; proc.led_count()]);
+                    }
+                    return;
+                }
+            }
+        }
+
+        // --- device ---------------------------------------------------------
+        if strip.is_none() && Instant::now() >= next_device_try {
+            next_device_try = Instant::now() + Duration::from_secs(2);
+            if let Some(api) = api.as_mut() {
+                match Strip::open_first(api) {
+                    Ok(s) => {
+                        log::info!("strip connected: {:?}", s.info);
+                        strip = Some(s);
+                        last_sent.clear();
+                    }
+                    Err(e) => log::debug!("no strip: {e}"),
+                }
+            }
+        }
+
+        let tick = Duration::from_secs_f32(1.0 / settings.fps as f32);
+        let started = Instant::now();
+        let dt = started.duration_since(last_tick).as_secs_f32().min(0.25);
+        last_tick = started;
+
+        // --- colours --------------------------------------------------------
+        let testing = test_until.is_some_and(|t| Instant::now() < t);
+        if !testing {
+            test_until = None;
+        }
+        let mut capturing = false;
+        let colors = if testing {
+            test_pattern_colors(&settings)
+        } else {
+            match settings.mode {
+                Mode::Off => proc.set_uniform(Rgb::BLACK),
+                Mode::Static => proc.set_uniform(settings.static_color),
+                Mode::Screen => {
+                    if source.is_none() && Instant::now() >= next_source_try {
+                        next_source_try = Instant::now() + Duration::from_secs(1);
+                        match factory.open(settings.monitor.as_deref()) {
+                            Ok(s) => {
+                                source = Some(s);
+                                error = None;
+                            }
+                            Err(e) => error = Some(e.to_string()),
+                        }
+                    }
+                    if let Some(src) = source.as_mut() {
+                        capturing = true;
+                        // Non-blocking: pacing is done by the sleep at the end of the loop.
+                        match src.next_frame(Duration::ZERO) {
+                            Ok(Some(frame)) => {
+                                proc.ingest(&frame);
+                                frames += 1;
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                log::warn!("{e}");
+                                error = Some(e.to_string());
+                                source = None;
+                            }
+                        }
+                    }
+                }
+            }
+            proc.step(dt)
+        };
+
+        // --- send -----------------------------------------------------------
+        let changed = colors != last_sent;
+        if changed || last_send_at.elapsed() > Duration::from_secs(1) {
+            if let Some(s) = &strip {
+                match s.set_leds(&colors) {
+                    Ok(()) => {
+                        sends += 1;
+                        last_send_at = Instant::now();
+                        last_sent = colors.clone();
+                    }
+                    Err(e) => {
+                        log::warn!("strip write failed, reconnecting: {e}");
+                        strip = None;
+                    }
+                }
+            }
+        }
+        work += started.elapsed();
+        iterations += 1;
+
+        // --- status ---------------------------------------------------------
+        if stat_window.elapsed() >= Duration::from_secs(1) {
+            let secs = stat_window.elapsed().as_secs_f32();
+            fps = sends as f32 / secs;
+            frame_ms = if iterations > 0 { work.as_secs_f32() * 1000.0 / iterations as f32 } else { 0.0 };
+            capture_fps = frames as f32 / secs;
+            sends = 0;
+            frames = 0;
+            iterations = 0;
+            work = Duration::ZERO;
+            stat_window = Instant::now();
+        }
+        if let Ok(mut st) = status.lock() {
+            st.connected = strip.is_some();
+            st.device = strip.as_ref().and_then(|s| s.info.clone());
+            st.capturing = capturing;
+            st.fps = fps;
+            st.frame_ms = frame_ms;
+            st.capture_fps = capture_fps;
+            st.error = error.clone();
+            st.crop = proc.crop();
+            st.colors = colors;
+        }
+
+        // --- pacing ---------------------------------------------------------
+        let elapsed = started.elapsed();
+        if elapsed < tick {
+            thread::sleep(tick - elapsed);
+        }
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "openglow"
+description = "OpenGlow – open-source ambilight for Robobloq / DX Light USB LED strips"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# The `_lib` suffix avoids a name clash between the lib and bin on Windows.
+name = "openglow_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+openglow-core.workspace = true
+openglow-capture.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
