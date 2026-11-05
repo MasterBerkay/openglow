@@ -297,6 +297,11 @@ impl Processor {
         }
     }
 
+    /// Forgets the smoothed colours, so the next frames fade in from black.
+    pub fn reset_smoothing(&mut self) {
+        self.state.fill([0.0; 3]);
+    }
+
     /// Sets every LED's target to one colour (static mode / off).
     pub fn set_uniform(&mut self, c: Rgb) {
         let v = [c.r, c.g, c.b].map(|x| x as f32 / 255.0);

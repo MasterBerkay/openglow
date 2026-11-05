@@ -11,8 +11,14 @@ Open-source ambilight for **Robobloq / DX Light / QuikLight** USB LED strips
   light, with frame-rate independent smoothing.
 * **White stays white.** A strip-wide power budget replaces DX Light's
   per-LED limit that turns white into grey.
-* **Letterbox detection**, saturation, gamma, black level, white balance,
-  game/movie presets, static colour, tray icon.
+* **Letterbox detection** that also works for paused videos and with titles or
+  player controls inside the bars, plus an **ambience** mix for dark scenes.
+* **HDR aware**: with Windows HDR on, frames are captured as FP16 scRGB and
+  tone-mapped against your SDR white level instead of the washed-out 8-bit copy.
+* **LEDs turn off automatically** on shutdown/restart/log off, sleep, display
+  off, lock and screensaver, and fade back in afterwards.
+* Saturation, gamma, black level, white balance, game/movie presets, static
+  colour, tray icon.
 * ~10 MB, written in Rust with a [Tauri](https://tauri.app) UI.
 
 Status: Windows works. Linux (PipeWire / Hyprland) is planned — the capture

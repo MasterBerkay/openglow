@@ -51,6 +51,12 @@ const nl = {
   stats: "{sent} updates/s · {cap} schermbeelden/s · {ms} ms CPU",
   bars_tb: "zwarte balken boven/onder {v} % genegeerd",
   bars_lr: "zwarte balken links/rechts {v} % genegeerd",
+  paused: "LEDs uit: {why}",
+  why_shutdown: "pc wordt afgesloten",
+  why_sleep: "slaapstand",
+  why_display_off: "scherm staat uit",
+  why_locked: "pc is vergrendeld",
+  why_screensaver: "screensaver actief",
 };
 
 const en: typeof nl = {
@@ -104,6 +110,12 @@ const en: typeof nl = {
   stats: "{sent} updates/s · {cap} frames/s · {ms} ms CPU",
   bars_tb: "ignoring black bars top/bottom {v} %",
   bars_lr: "ignoring black bars left/right {v} %",
+  paused: "LEDs off: {why}",
+  why_shutdown: "shutting down",
+  why_sleep: "sleep",
+  why_display_off: "display is off",
+  why_locked: "PC is locked",
+  why_screensaver: "screensaver running",
 };
 
 export type Key = keyof typeof nl;

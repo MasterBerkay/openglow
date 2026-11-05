@@ -32,6 +32,7 @@ interface Crop { top: number; bottom: number; left: number; right: number }
 interface Status {
   connected: boolean;
   crop: Crop;
+  blackout: string[];
   device: DeviceInfo | null;
   capturing: boolean;
   fps: number;
@@ -257,6 +258,9 @@ function renderStatus(): void {
   if (settings.mode === "screen" && settings.letterbox) {
     if (c0.top > 0) parts.push(t("bars_tb", { v: Math.round(c0.top * 100) }));
     if (c0.left > 0) parts.push(t("bars_lr", { v: Math.round(c0.left * 100) }));
+  }
+  if (status.blackout.length) {
+    parts.unshift(t("paused", { why: status.blackout.map((b) => t(`why_${b}` as Key)).join(", ") }));
   }
   $("#stats").textContent = parts.join(" · ");
   const err = $("#error");

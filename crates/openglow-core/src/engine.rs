@@ -35,6 +35,28 @@ pub trait SourceFactory: Send + 'static {
     fn open(&self, monitor: Option<&str>) -> Result<Box<dyn FrameSource>, CaptureError>;
 }
 
+/// Why the LEDs are temporarily forced off. Several can be active at once;
+/// the LEDs come back when all of them have cleared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blackout {
+    /// Windows is shutting down, restarting or logging off (never clears).
+    Shutdown,
+    Sleep,
+    DisplayOff,
+    Locked,
+    Screensaver,
+}
+
+impl Blackout {
+    const ALL: [Blackout; 5] =
+        [Blackout::Shutdown, Blackout::Sleep, Blackout::DisplayOff, Blackout::Locked, Blackout::Screensaver];
+
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Status {
     pub connected: bool,
@@ -49,13 +71,38 @@ pub struct Status {
     pub error: Option<String>,
     /// Black bars currently being ignored.
     pub crop: crate::color::Crop,
+    /// Active reasons the LEDs are forced off.
+    pub blackout: Vec<Blackout>,
     pub colors: Vec<Rgb>,
 }
 
 enum Command {
     Update(Settings),
     TestPattern(Duration),
+    Blackout { reason: Blackout, active: bool, ack: Option<Sender<()>> },
     Stop,
+}
+
+/// Cheap, cloneable handle for other threads (e.g. the Windows power watcher).
+#[derive(Clone)]
+pub struct EngineController {
+    tx: Sender<Command>,
+}
+
+impl EngineController {
+    pub fn blackout(&self, reason: Blackout, active: bool) {
+        let _ = self.tx.send(Command::Blackout { reason, active, ack: None });
+    }
+
+    /// Turns the LEDs off and waits until the "off" frame has been sent
+    /// (for shutdown and sleep, where the process may stop right after).
+    pub fn blackout_and_wait(&self, reason: Blackout, timeout: Duration) -> bool {
+        let (ack_tx, ack_rx) = mpsc::channel();
+        if self.tx.send(Command::Blackout { reason, active: true, ack: Some(ack_tx) }).is_err() {
+            return false;
+        }
+        ack_rx.recv_timeout(timeout).is_ok()
+    }
 }
 
 pub struct EngineHandle {
@@ -74,6 +121,10 @@ impl EngineHandle {
             .spawn(move || run(settings, factory, rx, st))
             .expect("spawn engine thread");
         Self { tx, status, thread: Some(thread) }
+    }
+
+    pub fn controller(&self) -> EngineController {
+        EngineController { tx: self.tx.clone() }
     }
 
     pub fn update(&self, settings: Settings) {
@@ -140,6 +191,7 @@ fn run(mut settings: Settings, factory: Box<dyn SourceFactory>, rx: Receiver<Com
     let mut test_until: Option<Instant> = None;
     let mut last_tick = Instant::now();
     let mut error: Option<String> = None;
+    let mut blackout: u8 = 0;
 
     // Rolling statistics for the status display.
     let mut stat_window = Instant::now();
@@ -166,6 +218,31 @@ fn run(mut settings: Settings, factory: Box<dyn SourceFactory>, rx: Receiver<Com
                 Command::TestPattern(d) => {
                     test_until = Some(Instant::now() + d);
                     last_sent.clear();
+                }
+                Command::Blackout { reason, active, ack } => {
+                    let was = blackout;
+                    if active {
+                        blackout |= reason.bit();
+                    } else {
+                        blackout &= !reason.bit();
+                    }
+                    if blackout != 0 && was == 0 {
+                        // Off right now, not at the next tick.
+                        if let Some(s) = &strip {
+                            let _ = s.set_leds(&vec![Rgb::BLACK; proc.led_count()]);
+                        }
+                        last_sent = vec![Rgb::BLACK; proc.led_count()];
+                        last_send_at = Instant::now();
+                        source = None; // release the screen capture while off
+                        proc.reset_smoothing();
+                        log::info!("LEDs off: {reason:?}");
+                    } else if blackout == 0 && was != 0 {
+                        next_source_try = Instant::now();
+                        log::info!("LEDs back on");
+                    }
+                    if let Some(ack) = ack {
+                        let _ = ack.send(());
+                    }
                 }
                 Command::Stop => {
                     if let Some(s) = &strip {
@@ -202,7 +279,9 @@ fn run(mut settings: Settings, factory: Box<dyn SourceFactory>, rx: Receiver<Com
             test_until = None;
         }
         let mut capturing = false;
-        let colors = if testing {
+        let colors = if blackout != 0 {
+            vec![Rgb::BLACK; proc.led_count()]
+        } else if testing {
             test_pattern_colors(&settings)
         } else {
             match settings.mode {
@@ -281,6 +360,7 @@ fn run(mut settings: Settings, factory: Box<dyn SourceFactory>, rx: Receiver<Com
             st.capture_fps = capture_fps;
             st.error = error.clone();
             st.crop = proc.crop();
+            st.blackout = Blackout::ALL.into_iter().filter(|b| blackout & b.bit() != 0).collect();
             st.colors = colors;
         }
 

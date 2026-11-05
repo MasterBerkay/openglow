@@ -1,5 +1,8 @@
 //! Tauri shell: runs the sync engine and exposes it to the web UI.
 
+#[cfg(windows)]
+mod power;
+
 use openglow_capture::{MonitorInfo, PlatformCapture};
 use openglow_core::engine::{EngineHandle, Status};
 use openglow_core::layout::{Layout, Rect};
@@ -94,6 +97,8 @@ pub fn run() {
             let config_path = app.path().app_config_dir()?.join("settings.json");
             let settings = load_settings(&config_path);
             let engine = EngineHandle::spawn(settings.clone(), Box::new(PlatformCapture::default()));
+            #[cfg(windows)]
+            power::start(engine.controller());
             app.manage(AppState { engine: Mutex::new(engine), settings: Mutex::new(settings), config_path });
 
             let open = MenuItem::with_id(app, "open", "Open OpenGlow", true, None::<&str>)?;
