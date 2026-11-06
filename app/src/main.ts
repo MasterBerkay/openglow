@@ -400,6 +400,15 @@ function wire(): void {
     settings.layout.clockwise = (e.target as HTMLInputElement).checked;
     layoutChanged();
   });
+  const autostart = $<HTMLInputElement>("#autostart");
+  autostart.addEventListener("change", async () => {
+    try {
+      autostart.checked = await invoke<boolean>("set_autostart", { enabled: autostart.checked });
+    } catch (e) {
+      console.error("autostart", e);
+      autostart.checked = !autostart.checked;
+    }
+  });
   $<HTMLSelectElement>("#monitor").addEventListener("change", (e) => {
     settings.monitor = (e.target as HTMLSelectElement).value || null;
     save();
@@ -435,6 +444,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   setLang(getLang());
   settings = await invoke<Settings>("get_settings");
   monitors = await invoke<Monitor[]>("list_monitors");
+  $<HTMLInputElement>("#autostart").checked = await invoke<boolean>("get_autostart");
   await refreshRegions();
   buildFields();
   wire();

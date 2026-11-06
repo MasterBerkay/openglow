@@ -17,6 +17,8 @@ Open-source ambilight for **Robobloq / DX Light / QuikLight** USB LED strips
   tone-mapped against your SDR white level instead of the washed-out 8-bit copy.
 * **LEDs turn off automatically** on shutdown/restart/log off, sleep, display
   off, lock and screensaver, and fade back in afterwards.
+* Starts with Windows (hidden in the tray, can be switched off) and only
+  ever runs once: opening it again brings the running window to the front.
 * Saturation, gamma, black level, white balance, game/movie presets, static
   colour, tray icon.
 * ~10 MB, written in Rust with a [Tauri](https://tauri.app) UI.
@@ -45,6 +47,10 @@ npm install
 npm run tauri dev      # development
 npm run tauri build    # release build + NSIS installer in target/release/bundle
 ```
+
+The installer (`target/release/bundle/nsis/OpenGlow_<version>_x64-setup.exe`)
+installs per user, without admin rights. Settings live in
+`%APPDATA%\dev.openglow.app\settings.json`.
 
 Run the tests and a headless end-to-end check:
 

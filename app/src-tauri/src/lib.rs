@@ -13,6 +13,10 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+/// Passed by the autostart entry: start in the tray without showing the window.
+const HIDDEN_ARG: &str = "--hidden";
 
 struct AppState {
     engine: Mutex<EngineHandle>,
@@ -56,6 +60,18 @@ fn reset_settings(state: State<AppState>) -> Result<Settings, String> {
 }
 
 #[tauri::command]
+fn get_autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let launcher = app.autolaunch();
+    if enabled { launcher.enable() } else { launcher.disable() }.map_err(|e| e.to_string())?;
+    launcher.is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_status(state: State<AppState>) -> Status {
     state.engine.lock().unwrap().status()
 }
@@ -93,9 +109,20 @@ fn quit(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be the first plugin: a second launch just brings the running app to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_ARG])))
         .setup(|app| {
             let config_path = app.path().app_config_dir()?.join("settings.json");
+            let first_run = !config_path.exists();
             let settings = load_settings(&config_path);
+            if first_run {
+                // Start with Windows by default; the user can switch it off in the UI.
+                if let Err(e) = app.autolaunch().enable() {
+                    log::warn!("could not enable autostart: {e}");
+                }
+                let _ = save_settings(&config_path, &settings);
+            }
             let engine = EngineHandle::spawn(settings.clone(), Box::new(PlatformCapture::default()));
             #[cfg(windows)]
             power::start(engine.controller());
@@ -122,6 +149,11 @@ pub fn run() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+
+            // Started by Windows at login: stay in the tray. Otherwise show the window.
+            if !std::env::args().any(|a| a == HIDDEN_ARG) {
+                show_main(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -139,6 +171,8 @@ pub fn run() {
             get_regions,
             list_monitors,
             test_pattern,
+            get_autostart,
+            set_autostart,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenGlow");
