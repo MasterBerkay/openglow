@@ -57,6 +57,7 @@ const $$ = <T extends HTMLElement = HTMLElement>(sel: string) => Array.from(docu
 
 let saveTimer: number | undefined;
 function save(): void {
+  redraw(); // e.g. a different monitor changes the preview's aspect ratio
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(async () => {
     try {
@@ -69,6 +70,7 @@ function save(): void {
 
 async function refreshRegions(): Promise<void> {
   regions = await invoke<Rect[]>("get_regions", { layout: settings.layout });
+  redraw();
 }
 
 // ---- Sliders -----------------------------------------------------------------
@@ -267,14 +269,25 @@ function renderStatus(): void {
   err.hidden = !status.error;
   err.textContent = status.error ?? "";
 
-  // Soft ambient glow behind the window, from the average LED colour.
+  // Soft ambient glow behind the window, from the average LED colour. The glow
+  // is a large blurred layer, so repainting it is expensive: only do so a few
+  // times per second, and only when the colour visibly changed.
   const c = status.colors;
-  if (c.length) {
+  const now = performance.now();
+  if (c.length && now - glowAt > 250) {
     const avg = c.reduce((a, x) => ({ r: a.r + x.r, g: a.g + x.g, b: a.b + x.b }), { r: 0, g: 0, b: 0 });
     const k = 1 / c.length;
-    $("#ambient").style.setProperty("--glow", `rgb(${avg.r * k | 0}, ${avg.g * k | 0}, ${avg.b * k | 0})`);
+    const g: Rgb = { r: avg.r * k | 0, g: avg.g * k | 0, b: avg.b * k | 0 };
+    if (Math.abs(g.r - glow.r) + Math.abs(g.g - glow.g) + Math.abs(g.b - glow.b) > 12) {
+      glow = g;
+      glowAt = now;
+      $("#ambient").style.setProperty("--glow", `rgb(${g.r}, ${g.g}, ${g.b})`);
+    }
   }
 }
+
+let glow: Rgb = { r: -100, g: -100, b: -100 };
+let glowAt = 0;
 
 // ---- Preview canvas ------------------------------------------------------------
 
@@ -285,7 +298,20 @@ function ledSides(): Side[] {
   return settings.layout.edges.flatMap((e) => Array<Side>(e.count).fill(e.side));
 }
 
+// The preview is only redrawn when something changed (colours, layout, size).
+let drawQueued = false;
+function redraw(): void {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => {
+    drawQueued = false;
+    draw();
+  });
+}
+new ResizeObserver(redraw).observe(canvas);
+
 function draw(): void {
+  if (!settings) return;
   const dpr = window.devicePixelRatio || 1;
   const { width: cw, height: ch } = canvas.getBoundingClientRect();
   if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
@@ -360,8 +386,6 @@ function draw(): void {
   ctx.textAlign = "center";
   const label = mon ? `${mon.name.replace("\\\\.\\", "")} · ${mon.width}×${mon.height}` : "";
   ctx.fillText(label, sx + sw / 2, sy + sh / 2 + 4);
-
-  requestAnimationFrame(draw);
 }
 
 // ---- Wiring --------------------------------------------------------------------
@@ -430,15 +454,32 @@ function wire(): void {
   });
 }
 
+// 30 updates per second is plenty for a preview. While the window is minimised
+// or covered (document.hidden) nothing is polled or drawn at all.
+const POLL_MS = 33;
+let pollTimer: number | undefined;
+let lastColors = "";
+
 async function poll(): Promise<void> {
+  pollTimer = undefined;
+  if (document.hidden) return;
   try {
     status = await invoke<Status>("get_status");
     renderStatus();
+    const key = status.colors.map((c) => (c.r << 16) | (c.g << 8) | c.b).join(",");
+    if (key !== lastColors) {
+      lastColors = key;
+      redraw();
+    }
   } catch (e) {
     console.error(e);
   }
-  window.setTimeout(poll, 66);
+  if (!document.hidden) pollTimer = window.setTimeout(poll, POLL_MS);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && pollTimer === undefined) void poll();
+});
 
 window.addEventListener("DOMContentLoaded", async () => {
   setLang(getLang());
@@ -450,6 +491,6 @@ window.addEventListener("DOMContentLoaded", async () => {
   wire();
   renderAll();
   void poll();
-  requestAnimationFrame(draw);
+  redraw();
   window.setInterval(renderLedTotal, 2000);
 });

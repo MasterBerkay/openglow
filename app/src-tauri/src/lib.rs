@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 /// Passed by the autostart entry: start in the tray without showing the window.
@@ -91,12 +91,28 @@ fn test_pattern(state: State<AppState>, seconds: f32) {
     state.engine.lock().unwrap().test_pattern(Duration::from_secs_f32(seconds.clamp(0.5, 30.0)));
 }
 
+/// Shows the window, creating it if needed. The window (and its WebView2
+/// processes) only exists while it is open: closing it destroys the webview, so
+/// OpenGlow in the tray costs no more than the sync engine itself.
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    let window = match app.get_webview_window("main") {
+        Some(w) => w,
+        None => {
+            let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main") else {
+                return;
+            };
+            match WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build()) {
+                Ok(w) => w,
+                Err(e) => {
+                    log::error!("could not create the window: {e}");
+                    return;
+                }
+            }
+        }
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 fn quit(app: &AppHandle) {
@@ -156,13 +172,6 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // Closing the window keeps the sync running in the tray.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
-            }
-        })
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_settings,
@@ -174,6 +183,13 @@ pub fn run() {
             get_autostart,
             set_autostart,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenGlow");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenGlow")
+        .run(|_app, event| {
+            // Closing the last window would end the app; keep the sync running in
+            // the tray instead. `code` is set only for an explicit exit (Quit).
+            if let RunEvent::ExitRequested { code: None, api, .. } = event {
+                api.prevent_exit();
+            }
+        });
 }
