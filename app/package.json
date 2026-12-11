@@ -17,5 +17,5 @@
     "vite": "^8.0.16",
     "typescript": "~6.0.3"
   },
-  "description": "OpenGlow UI"
+  "description": "OpenGlow UI (Windows and Linux)"
 }

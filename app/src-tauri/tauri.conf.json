@@ -30,14 +30,18 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "shortDescription": "Open-source ambilight for DX Light / Robobloq USB LED strips",
+    "targets": [
+      "nsis"
+    ],
+    "shortDescription": "Open-source ambilight for DX Light / Robobloq USB LED strips (Windows and Linux)",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "category": "Utility",
+    "longDescription": "OpenGlow syncs Robobloq / DX Light USB LED strips behind your monitor with the colours on screen. Low-overhead capture (DXGI on Windows, PipeWire screencast on Linux), LEDs off on lock, sleep and shutdown, tray icon and autostart."
   }
 }

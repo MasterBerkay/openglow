@@ -112,6 +112,15 @@ How it works on Linux:
   apps write to the strip.
 * Settings live in `~/.config/dev.openglow.app/settings.json`.
 
+Known limitations on Linux:
+
+* Wayland with a ScreenCast portal is required (X11 sessions are not supported).
+* If the screen is turned off by power management while the session is not
+  locked, the LEDs keep the last colours (lock, screensaver, sleep and
+  shutdown do turn them off).
+* Frames are read back through shared memory; DMA-BUF with GPU downscaling
+  (like the Windows path) is not implemented yet.
+
 ## Tests
 
 Run the tests and a headless end-to-end check:
