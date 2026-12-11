@@ -2,11 +2,14 @@
 
 Open-source ambilight for **Robobloq / DX Light / QuikLight** USB LED strips
 (USB HID `1A86:FE07`) — a lightweight, fast replacement for the vendor's DX Light app.
+Runs on **Windows 10/11** and **Linux** (Wayland).
 
-* **No frame drops in games.** Screen capture uses DXGI Desktop Duplication: the
-  frame stays on the GPU, is downscaled there with mipmaps, and only a tiny
-  image (~160×90) is read back. DX Light copies the whole desktop through GDI
-  up to ~100 times per second, which is what makes games stutter.
+* **No frame drops in games.** On Windows, screen capture uses DXGI Desktop
+  Duplication: the frame stays on the GPU, is downscaled there with mipmaps,
+  and only a tiny image (~160×90) is read back. DX Light copies the whole
+  desktop through GDI up to ~100 times per second, which is what makes games
+  stutter. On Linux, frames come from the compositor through the
+  xdg-desktop-portal ScreenCast interface and PipeWire, capped at 60 per second.
 * **One colour per LED** instead of one per 16×9 grid cell, averaged in linear
   light, with frame-rate independent smoothing.
 * **White stays white.** A strip-wide power budget replaces DX Light's
@@ -15,17 +18,19 @@ Open-source ambilight for **Robobloq / DX Light / QuikLight** USB LED strips
   player controls inside the bars, plus an **ambience** mix for dark scenes.
 * **HDR aware**: with Windows HDR on, frames are captured as FP16 scRGB and
   tone-mapped against your SDR white level instead of the washed-out 8-bit copy.
+  On Linux the compositor already hands over SDR-mapped frames (tested with
+  KDE Plasma HDR).
 * **LEDs turn off automatically** on shutdown/restart/log off, sleep, display
   off, lock and screensaver, and fade back in afterwards.
-* Starts with Windows (hidden in the tray, can be switched off) and only
-  ever runs once: opening it again brings the running window to the front.
+* Starts at login (hidden in the tray, can be switched off) and only ever
+  runs once: opening it again brings the running window to the front.
 * Saturation, gamma, black level, white balance, game/movie presets, static
   colour, tray icon.
 * ~10 MB, written in Rust with a [Tauri](https://tauri.app) UI.
 
-Status: Windows works. Linux (Wayland, via the xdg-desktop-portal ScreenCast
-interface and PipeWire) is being ported on the `linux-port` branch; developed
-on KDE Plasma 6.
+Status: works on Windows and on Linux. The Linux version is developed and
+tested on CachyOS with KDE Plasma 6 (Wayland); other desktops with a
+ScreenCast portal (GNOME, wlroots/Hyprland) should work too.
 
 ## Repository layout
 
@@ -34,7 +39,8 @@ on KDE Plasma 6.
 | `crates/openglow-core` | Protocol, HID device, LED layout, colour pipeline, sync engine (platform independent) |
 | `crates/openglow-capture` | Screen capture backends (`dxgi.rs` for Windows, `linux/` for PipeWire) |
 | `app/` | Tauri app: `src-tauri/` (Rust shell) and `src/` (TypeScript UI) |
-| `packaging/linux/` | udev rule (and its post-install hook) for the Linux packages |
+| `packaging/linux/` | udev rule, its post-install hook and the desktop entry for the Linux packages |
+| `packaging/arch/` | `PKGBUILD` for an Arch / CachyOS package |
 | `docs/` | Protocol and DX Light analysis notes |
 | `tools/hidtest/` | Small Node.js scripts used to verify the protocol on hardware |
 
@@ -87,15 +93,23 @@ sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hi
 
 How it works on Linux:
 
-* **Capture**: the ScreenCast portal shows its screen picker once; the choice is
-  kept with a restore token in `~/.config/dev.openglow.app/screencast-tokens.json`
-  (one per display chosen in OpenGlow). Frames arrive as shared memory through
-  PipeWire and are box-filtered to ~100 px wide on the CPU; the compositor is
-  asked for at most 60 frames per second.
+* **Capture**: the ScreenCast portal shows its screen picker once; pick the
+  same screen as the one set in OpenGlow (a different pick is refused and the
+  picker shows again). The choice is kept with a restore token in
+  `~/.config/dev.openglow.app/screencast-tokens.json` (one per display chosen
+  in OpenGlow), and the stream stays open while the LEDs are off. **Choose
+  screen again** in the Strip tab forgets the choice and shows the picker.
+  Frames arrive as shared memory through PipeWire and are box-filtered to
+  ~100 px wide on the CPU; the compositor is asked for at most 60 frames per
+  second.
 * **LEDs off** on suspend and shutdown (logind `PrepareForSleep` /
   `PrepareForShutdown` with a short delay inhibitor), on lock (logind
   `LockedHint`) and with the screensaver (`org.freedesktop.ScreenSaver`).
-* **Autostart** writes `~/.config/autostart/OpenGlow.desktop` (`--hidden`).
+* **Autostart** writes `~/.config/autostart/OpenGlow.desktop` (`--hidden`);
+  it is refreshed at every start, so it follows the installed executable.
+* If OpenRGB also controls your RGB, disable its "Robobloq Monitor Light
+  Strip" detector (or leave the strip out of your profiles), otherwise both
+  apps write to the strip.
 * Settings live in `~/.config/dev.openglow.app/settings.json`.
 
 ## Tests
@@ -104,7 +118,8 @@ Run the tests and a headless end-to-end check:
 
 ```bash
 cargo test --workspace
-cargo run --release -p openglow-capture --example sync -- 20
+cargo run --release -p openglow-capture --example sync -- 20     # screen → strip
+cargo run --release -p openglow-capture --example pattern -- 5   # strip only: test pattern, then white
 ```
 
 Quit DX Light first: both apps would fight over the strip.
