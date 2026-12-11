@@ -68,8 +68,17 @@ npm run tauri dev      # development
 npm run tauri build    # AppImage + .deb in target/release/bundle
 ```
 
-The strip needs a udev rule so that your user may open `/dev/hidrawN` (the
-`.deb` installs it; OpenRGB's own rules also cover this strip):
+On Arch / CachyOS, build a native package instead (binary in `/usr/bin`,
+menu entry, icons and the udev rule):
+
+```bash
+cd packaging/arch
+makepkg -f
+sudo pacman -U openglow-*.pkg.tar.zst
+```
+
+Without the package, the strip needs a udev rule so that your user may open
+`/dev/hidrawN` (the `.deb` installs it; OpenRGB's own rules also cover this strip):
 
 ```bash
 sudo install -m 644 packaging/linux/70-openglow.rules /etc/udev/rules.d/

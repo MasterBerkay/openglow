@@ -149,6 +149,13 @@ pub fn run() {
                 }
                 let _ = save_settings(&config_path, &settings);
             }
+            // The XDG autostart entry stores the executable's path. Rewrite it on
+            // every start so it follows the app when it moves (e.g. from a dev
+            // build to the installed /usr/bin/openglow).
+            #[cfg(target_os = "linux")]
+            if app.autolaunch().is_enabled().unwrap_or(false) {
+                let _ = app.autolaunch().enable();
+            }
             let capture = PlatformCapture::default().with_state_dir(config_dir);
             let engine = EngineHandle::spawn(settings.clone(), Box::new(capture));
             #[cfg(any(windows, target_os = "linux"))]
