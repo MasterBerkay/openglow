@@ -1,6 +1,6 @@
 [package]
 name = "openglow-capture"
-description = "Low-overhead screen capture for OpenGlow (DXGI Desktop Duplication on Windows)"
+description = "Low-overhead screen capture for OpenGlow (DXGI Desktop Duplication on Windows, PipeWire screencast portal on Linux)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,3 +21,10 @@ windows = { version = "0.62", features = [
     "Win32_Devices_Display",
     "Win32_UI_HiDpi",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# xdg-desktop-portal ScreenCast (works on KDE, GNOME and wlroots with their portals).
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast"] }
+pipewire = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+serde_json.workspace = true

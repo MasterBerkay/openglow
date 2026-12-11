@@ -2,8 +2,11 @@
 
 #[cfg(windows)]
 mod power;
+#[cfg(target_os = "linux")]
+#[path = "power_linux.rs"]
+mod power;
 
-use openglow_capture::{MonitorInfo, PlatformCapture};
+use openglow_capture::{MonitorInfo, PlatformCapture, ScreenSelector};
 use openglow_core::engine::{EngineHandle, Status};
 use openglow_core::layout::{Layout, Rect};
 use openglow_core::Settings;
@@ -22,6 +25,7 @@ struct AppState {
     engine: Mutex<EngineHandle>,
     settings: Mutex<Settings>,
     config_path: PathBuf,
+    selector: ScreenSelector,
 }
 
 fn load_settings(path: &PathBuf) -> Settings {
@@ -71,6 +75,12 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     launcher.is_enabled().map_err(|e| e.to_string())
 }
 
+/// "windows", "linux", … – lets the UI word OS-specific labels.
+#[tauri::command]
+fn get_platform() -> &'static str {
+    std::env::consts::OS
+}
+
 #[tauri::command]
 fn get_status(state: State<AppState>) -> Status {
     state.engine.lock().unwrap().status()
@@ -84,6 +94,13 @@ fn get_regions(layout: Layout) -> Vec<Rect> {
 #[tauri::command]
 fn list_monitors() -> Vec<MonitorInfo> {
     openglow_capture::list_monitors()
+}
+
+/// Linux: forget the remembered screen and show the screen sharing picker again.
+#[tauri::command]
+fn reselect_screen(state: State<AppState>) {
+    state.selector.reselect();
+    state.engine.lock().unwrap().restart_capture();
 }
 
 #[tauri::command]
@@ -129,20 +146,30 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_ARG])))
         .setup(|app| {
-            let config_path = app.path().app_config_dir()?.join("settings.json");
+            let config_dir = app.path().app_config_dir()?;
+            let config_path = config_dir.join("settings.json");
             let first_run = !config_path.exists();
             let settings = load_settings(&config_path);
             if first_run {
-                // Start with Windows by default; the user can switch it off in the UI.
+                // Start at login by default; the user can switch it off in the UI.
                 if let Err(e) = app.autolaunch().enable() {
                     log::warn!("could not enable autostart: {e}");
                 }
                 let _ = save_settings(&config_path, &settings);
             }
-            let engine = EngineHandle::spawn(settings.clone(), Box::new(PlatformCapture::default()));
-            #[cfg(windows)]
+            // The XDG autostart entry stores the executable's path. Rewrite it on
+            // every start so it follows the app when it moves (e.g. from a dev
+            // build to the installed /usr/bin/openglow).
+            #[cfg(target_os = "linux")]
+            if app.autolaunch().is_enabled().unwrap_or(false) {
+                let _ = app.autolaunch().enable();
+            }
+            let capture = PlatformCapture::default().with_state_dir(config_dir);
+            let selector = capture.selector();
+            let engine = EngineHandle::spawn(settings.clone(), Box::new(capture));
+            #[cfg(any(windows, target_os = "linux"))]
             power::start(engine.controller());
-            app.manage(AppState { engine: Mutex::new(engine), settings: Mutex::new(settings), config_path });
+            app.manage(AppState { engine: Mutex::new(engine), settings: Mutex::new(settings), config_path, selector });
 
             let open = MenuItem::with_id(app, "open", "Open OpenGlow", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -166,7 +193,7 @@ pub fn run() {
             }
             tray.build(app)?;
 
-            // Started by Windows at login: stay in the tray. Otherwise show the window.
+            // Started at login (autostart): stay in the tray. Otherwise show the window.
             if !std::env::args().any(|a| a == HIDDEN_ARG) {
                 show_main(app.handle());
             }
@@ -182,6 +209,8 @@ pub fn run() {
             test_pattern,
             get_autostart,
             set_autostart,
+            get_platform,
+            reselect_screen,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenGlow")
