@@ -6,7 +6,7 @@ mod power;
 #[path = "power_linux.rs"]
 mod power;
 
-use openglow_capture::{MonitorInfo, PlatformCapture};
+use openglow_capture::{MonitorInfo, PlatformCapture, ScreenSelector};
 use openglow_core::engine::{EngineHandle, Status};
 use openglow_core::layout::{Layout, Rect};
 use openglow_core::Settings;
@@ -25,6 +25,7 @@ struct AppState {
     engine: Mutex<EngineHandle>,
     settings: Mutex<Settings>,
     config_path: PathBuf,
+    selector: ScreenSelector,
 }
 
 fn load_settings(path: &PathBuf) -> Settings {
@@ -95,6 +96,13 @@ fn list_monitors() -> Vec<MonitorInfo> {
     openglow_capture::list_monitors()
 }
 
+/// Linux: forget the remembered screen and show the screen sharing picker again.
+#[tauri::command]
+fn reselect_screen(state: State<AppState>) {
+    state.selector.reselect();
+    state.engine.lock().unwrap().restart_capture();
+}
+
 #[tauri::command]
 fn test_pattern(state: State<AppState>, seconds: f32) {
     state.engine.lock().unwrap().test_pattern(Duration::from_secs_f32(seconds.clamp(0.5, 30.0)));
@@ -157,10 +165,11 @@ pub fn run() {
                 let _ = app.autolaunch().enable();
             }
             let capture = PlatformCapture::default().with_state_dir(config_dir);
+            let selector = capture.selector();
             let engine = EngineHandle::spawn(settings.clone(), Box::new(capture));
             #[cfg(any(windows, target_os = "linux"))]
             power::start(engine.controller());
-            app.manage(AppState { engine: Mutex::new(engine), settings: Mutex::new(settings), config_path });
+            app.manage(AppState { engine: Mutex::new(engine), settings: Mutex::new(settings), config_path, selector });
 
             let open = MenuItem::with_id(app, "open", "Open OpenGlow", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -201,6 +210,7 @@ pub fn run() {
             get_autostart,
             set_autostart,
             get_platform,
+            reselect_screen,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenGlow")

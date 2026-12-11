@@ -21,6 +21,8 @@ pub struct Config {
     pub tokens: TokenStore,
     pub min_width: usize,
     pub max_fps: u32,
+    /// Generation of the portal request (see `PortalState`).
+    pub generation: u64,
 }
 
 struct Opened {
@@ -49,14 +51,21 @@ pub fn run(config: Config, shared: Arc<Shared>, quit_rx: pw::channel::Receiver<(
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
-            portal.finish(&config.key, false);
+            portal.finish(config.generation, &config.key, false);
             shared.end(Ended::Failed(format!("could not start the async runtime: {e}")));
             return;
         }
     };
 
-    let opened = rt.block_on(open_portal(&config));
-    portal.finish(&config.key, matches!(opened, Err(PortalFailure::Declined)));
+    let opened = rt.block_on(open_portal(&config, &portal));
+    portal.finish(config.generation, &config.key, matches!(opened, Err(PortalFailure::Declined)));
+    if !portal.is_current(config.generation) {
+        // Given up on (timeout or "choose screen again"); a newer request took over.
+        if let Ok(o) = opened {
+            let _ = rt.block_on(o.session.close());
+        }
+        return;
+    }
     let opened = match opened {
         Ok(o) => o,
         Err(PortalFailure::Declined) => {
@@ -89,7 +98,7 @@ pub fn run(config: Config, shared: Arc<Shared>, quit_rx: pw::channel::Receiver<(
     log::info!("screen capture stopped");
 }
 
-async fn open_portal(config: &Config) -> Result<Opened, PortalFailure> {
+async fn open_portal(config: &Config, portal: &PortalState) -> Result<Opened, PortalFailure> {
     let proxy = Screencast::new().await?;
     let session = proxy.create_session(Default::default()).await?;
     let token = config.tokens.get(&config.key);
@@ -106,6 +115,10 @@ async fn open_portal(config: &Config) -> Result<Opened, PortalFailure> {
         .await?
         .response()?;
     let streams = proxy.start(&session, None, Default::default()).await?.response()?;
+    if !portal.is_current(config.generation) {
+        let _ = session.close().await;
+        return Err(PortalFailure::Other("abandoned".into()));
+    }
     // Tokens are single use: always store the new one (or forget the old one).
     config.tokens.set(&config.key, streams.restore_token());
     let stream = streams

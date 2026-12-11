@@ -446,6 +446,7 @@ function wire(): void {
     layoutChanged();
   });
   $("#test-pattern").addEventListener("click", () => void invoke("test_pattern", { seconds: 5 }));
+  $("#reselect-screen").addEventListener("click", () => void invoke("reselect_screen"));
   $("#reset").addEventListener("click", async () => {
     if (!confirm(t("reset_confirm"))) return;
     settings = await invoke<Settings>("reset_settings");
@@ -487,6 +488,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // "Start with Windows" → "Start automatically at login"; explain the portal's screen picker.
     $("#autostart-label").dataset.i18n = "autostart_login";
     $("#monitor-hint-linux").hidden = false;
+    $("#reselect-screen").hidden = false;
   }
   settings = await invoke<Settings>("get_settings");
   monitors = await invoke<Monitor[]>("list_monitors");

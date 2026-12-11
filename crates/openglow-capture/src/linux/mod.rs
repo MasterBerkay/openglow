@@ -16,7 +16,12 @@ use openglow_core::color::Frame;
 use openglow_core::engine::{CaptureError, FrameSource};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// A portal request without an answer for this long is given up and asked
+/// again. (The KDE portal sometimes never answers a request made right after
+/// unlocking.)
+const PORTAL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Portal bookkeeping shared by all sources of one [`PlatformCapture`].
 #[derive(Clone, Default)]
@@ -24,8 +29,12 @@ pub struct PortalState(Arc<Mutex<PortalInner>>);
 
 #[derive(Default)]
 struct PortalInner {
-    /// A portal request is running (possibly a picker waiting for the user).
-    busy: bool,
+    /// A portal request is running (possibly a picker waiting for the user)
+    /// since this moment.
+    busy: Option<Instant>,
+    /// Bumped when a running request is abandoned; a worker whose generation
+    /// is no longer current must not touch the shared state any more.
+    generation: u64,
     /// The user closed the picker for this monitor choice. We don't ask again
     /// until another display is chosen in the settings (or the app restarts),
     /// otherwise the picker would pop up every second.
@@ -33,27 +42,52 @@ struct PortalInner {
 }
 
 impl PortalState {
-    fn begin(&self, key: &str) -> Result<(), CaptureError> {
+    /// Starts a portal request and returns its generation.
+    fn begin(&self, key: &str) -> Result<u64, CaptureError> {
         let mut p = self.0.lock().unwrap();
-        if p.busy {
-            return Err(CaptureError::Failed("waiting for the screen selection".into()));
+        if let Some(since) = p.busy {
+            if since.elapsed() < PORTAL_TIMEOUT {
+                return Err(CaptureError::Failed(
+                    "waiting for the screen selection: answer the screen sharing window, \
+                     or use \"Choose screen again\""
+                        .into(),
+                ));
+            }
+            log::warn!("the screen sharing portal did not answer; asking again");
+            p.generation += 1;
         }
         if p.declined.as_deref() == Some(key) {
             return Err(CaptureError::Failed(
-                "screen sharing was declined; choose the display again in the settings".into(),
+                "screen sharing was declined; use \"Choose screen again\" or pick another display".into(),
             ));
         }
         p.declined = None;
-        p.busy = true;
-        Ok(())
+        p.busy = Some(Instant::now());
+        Ok(p.generation)
     }
 
-    fn finish(&self, key: &str, declined: bool) {
+    /// Whether a worker of `generation` still owns the request.
+    fn is_current(&self, generation: u64) -> bool {
+        self.0.lock().unwrap().generation == generation
+    }
+
+    fn finish(&self, generation: u64, key: &str, declined: bool) {
         let mut p = self.0.lock().unwrap();
-        p.busy = false;
+        if p.generation != generation {
+            return; // abandoned: a newer request owns the state
+        }
+        p.busy = None;
         if declined {
             p.declined = Some(key.to_string());
         }
+    }
+
+    /// Forgets every pending request and refusal, so the next open asks again.
+    pub fn reset(&self) {
+        let mut p = self.0.lock().unwrap();
+        p.generation += 1;
+        p.busy = None;
+        p.declined = None;
     }
 }
 
@@ -115,7 +149,7 @@ impl PortalSource {
     pub fn open(cap: &PlatformCapture, monitor: Option<&str>) -> Result<Self, CaptureError> {
         // Token key: the connector name, or "" for "primary monitor".
         let key = monitor.unwrap_or("").to_string();
-        cap.portal.begin(&key)?;
+        let generation = cap.portal.begin(&key)?;
 
         let (quit, quit_rx) = pipewire::channel::channel();
         let shared = Arc::new(Shared::default());
@@ -125,6 +159,7 @@ impl PortalSource {
             tokens: tokens::TokenStore::new(cap.state_dir.clone()),
             min_width: cap.min_width.max(1) as usize,
             max_fps: cap.max_fps.clamp(1, 1000),
+            generation,
         };
         let worker_shared = shared.clone();
         let portal = cap.portal.clone();
@@ -132,7 +167,7 @@ impl PortalSource {
             .name("openglow-screencast".into())
             .spawn(move || stream::run(config, worker_shared, quit_rx, portal));
         if let Err(e) = spawned {
-            cap.portal.finish(&key, false);
+            cap.portal.finish(generation, &key, false);
             return Err(CaptureError::Failed(format!("could not start the capture thread: {e}")));
         }
         Ok(Self { shared, quit, seen: 0, buf: Vec::new(), width: 0, height: 0 })
@@ -162,6 +197,18 @@ impl FrameSource for PortalSource {
         drop(l);
         Ok(Some(Frame { width: self.width, height: self.height, stride: self.width * 4, bgra: &self.buf }))
     }
+
+    /// Setting the portal up again may show its picker, so keep the stream
+    /// running while the LEDs are off for a lock or the screensaver.
+    fn keep_during_blackout(&self) -> bool {
+        true
+    }
+}
+
+/// Forgets the remembered screen choices so the next capture shows the picker.
+pub fn reselect(cap_state: &PortalState, state_dir: Option<std::path::PathBuf>) {
+    cap_state.reset();
+    tokens::TokenStore::new(state_dir).clear();
 }
 
 impl Drop for PortalSource {
@@ -169,5 +216,37 @@ impl Drop for PortalSource {
         self.shared.stop.store(true, Ordering::SeqCst);
         // Wakes the PipeWire loop; it quits and closes the portal session.
         let _ = self.quit.send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_request_at_a_time_until_reset() {
+        let p = PortalState::default();
+        let first = p.begin("").unwrap();
+        assert!(p.begin("").is_err(), "second request while the first is pending");
+        p.reset();
+        let second = p.begin("").unwrap();
+        assert_ne!(first, second);
+        // The abandoned worker finishing late must not clear the new request.
+        p.finish(first, "", false);
+        assert!(p.begin("").is_err());
+        p.finish(second, "", false);
+        assert!(p.begin("").is_ok());
+    }
+
+    #[test]
+    fn declined_is_not_asked_again_for_the_same_display() {
+        let p = PortalState::default();
+        let g = p.begin("DP-1").unwrap();
+        p.finish(g, "DP-1", true);
+        assert!(p.begin("DP-1").is_err());
+        let g = p.begin("DP-2").unwrap();
+        p.finish(g, "DP-2", false);
+        p.reset();
+        assert!(p.begin("DP-1").is_ok());
     }
 }

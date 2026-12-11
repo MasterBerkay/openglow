@@ -44,6 +44,15 @@ impl TokenStore {
         }
     }
 
+    /// Forgets all tokens.
+    pub fn clear(&self) {
+        if let Err(e) = std::fs::remove_file(&self.path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("could not remove {}: {e}", self.path.display());
+        }
+    }
+
     fn write(&self, all: &BTreeMap<String, String>) -> std::io::Result<()> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;

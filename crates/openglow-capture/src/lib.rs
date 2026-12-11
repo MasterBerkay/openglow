@@ -77,6 +77,33 @@ impl PlatformCapture {
         self.state_dir = Some(dir.into());
         self
     }
+
+    /// A handle the app keeps to ask for a new screen choice later.
+    pub fn selector(&self) -> ScreenSelector {
+        ScreenSelector {
+            state_dir: self.state_dir.clone(),
+            #[cfg(target_os = "linux")]
+            portal: self.portal.clone(),
+        }
+    }
+}
+
+/// Asks for a new screen choice: on Linux it forgets the screen sharing
+/// portal's remembered choice, so the picker shows on the next capture start
+/// (restart the capture afterwards). Does nothing on other platforms.
+#[derive(Clone)]
+pub struct ScreenSelector {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    state_dir: Option<std::path::PathBuf>,
+    #[cfg(target_os = "linux")]
+    portal: linux::PortalState,
+}
+
+impl ScreenSelector {
+    pub fn reselect(&self) {
+        #[cfg(target_os = "linux")]
+        linux::reselect(&self.portal, self.state_dir.clone());
+    }
 }
 
 impl SourceFactory for PlatformCapture {

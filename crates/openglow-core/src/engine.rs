@@ -28,6 +28,13 @@ pub enum CaptureError {
 pub trait FrameSource {
     /// Waits up to `timeout` for a new screen image. `Ok(None)` = screen unchanged.
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<Frame<'_>>, CaptureError>;
+
+    /// Keep this source open while the LEDs are forced off (lock, screensaver …)
+    /// instead of releasing it. For captures that are expensive or need user
+    /// interaction to set up again, such as the Linux screen sharing portal.
+    fn keep_during_blackout(&self) -> bool {
+        false
+    }
 }
 
 /// Creates frame sources on the engine thread (COM objects must stay there).
@@ -79,6 +86,7 @@ pub struct Status {
 enum Command {
     Update(Settings),
     TestPattern(Duration),
+    RestartCapture,
     Blackout { reason: Blackout, active: bool, ack: Option<Sender<()>> },
     Stop,
 }
@@ -134,6 +142,12 @@ impl EngineHandle {
     /// Shows the layout test pattern (left red, top green, right blue, bottom white).
     pub fn test_pattern(&self, duration: Duration) {
         let _ = self.tx.send(Command::TestPattern(duration));
+    }
+
+    /// Closes the screen capture and opens it again (e.g. after the user asked
+    /// to pick another screen).
+    pub fn restart_capture(&self) {
+        let _ = self.tx.send(Command::RestartCapture);
     }
 
     pub fn status(&self) -> Status {
@@ -219,6 +233,11 @@ fn run(mut settings: Settings, factory: Box<dyn SourceFactory>, rx: Receiver<Com
                     test_until = Some(Instant::now() + d);
                     last_sent.clear();
                 }
+                Command::RestartCapture => {
+                    source = None;
+                    error = None;
+                    next_source_try = Instant::now();
+                }
                 Command::Blackout { reason, active, ack } => {
                     let was = blackout;
                     if active {
@@ -233,7 +252,9 @@ fn run(mut settings: Settings, factory: Box<dyn SourceFactory>, rx: Receiver<Com
                         }
                         last_sent = vec![Rgb::BLACK; proc.led_count()];
                         last_send_at = Instant::now();
-                        source = None; // release the screen capture while off
+                        if !source.as_ref().is_some_and(|s| s.keep_during_blackout()) {
+                            source = None; // release the screen capture while off
+                        }
                         proc.reset_smoothing();
                         log::info!("LEDs off: {reason:?}");
                     } else if blackout == 0 && was != 0 {
