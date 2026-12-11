@@ -23,16 +23,18 @@ Open-source ambilight for **Robobloq / DX Light / QuikLight** USB LED strips
   colour, tray icon.
 * ~10 MB, written in Rust with a [Tauri](https://tauri.app) UI.
 
-Status: Windows works. Linux (PipeWire / Hyprland) is planned — the capture
-backend is behind a trait, everything else is already cross-platform.
+Status: Windows works. Linux (Wayland, via the xdg-desktop-portal ScreenCast
+interface and PipeWire) is being ported on the `linux-port` branch; developed
+on KDE Plasma 6.
 
 ## Repository layout
 
 | Path | What |
 |---|---|
 | `crates/openglow-core` | Protocol, HID device, LED layout, colour pipeline, sync engine (platform independent) |
-| `crates/openglow-capture` | Screen capture backends (`dxgi.rs` for Windows) |
+| `crates/openglow-capture` | Screen capture backends (`dxgi.rs` for Windows, `linux/` for PipeWire) |
 | `app/` | Tauri app: `src-tauri/` (Rust shell) and `src/` (TypeScript UI) |
+| `packaging/linux/` | udev rule (and its post-install hook) for the Linux packages |
 | `docs/` | Protocol and DX Light analysis notes |
 | `tools/hidtest/` | Small Node.js scripts used to verify the protocol on hardware |
 
@@ -51,6 +53,43 @@ npm run tauri build    # release build + NSIS installer in target/release/bundle
 The installer (`target/release/bundle/nsis/OpenGlow_<version>_x64-setup.exe`)
 installs per user, without admin rights. Settings live in
 `%APPDATA%\dev.openglow.app\settings.json`.
+
+## Building (Linux)
+
+Requirements (Arch / CachyOS names): `rustup` (then `rustup default stable`),
+`npm`, `webkit2gtk-4.1`, `libayatana-appindicator`, `pipewire`, `clang`
+(PipeWire bindings), `hidapi`/`systemd-libs` (libudev), and a desktop portal
+with ScreenCast support (`xdg-desktop-portal-kde`, `-gnome` or `-wlr`).
+
+```bash
+cd app
+npm install
+npm run tauri dev      # development
+npm run tauri build    # AppImage + .deb in target/release/bundle
+```
+
+The strip needs a udev rule so that your user may open `/dev/hidrawN` (the
+`.deb` installs it; OpenRGB's own rules also cover this strip):
+
+```bash
+sudo install -m 644 packaging/linux/70-openglow.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+```
+
+How it works on Linux:
+
+* **Capture**: the ScreenCast portal shows its screen picker once; the choice is
+  kept with a restore token in `~/.config/dev.openglow.app/screencast-tokens.json`
+  (one per display chosen in OpenGlow). Frames arrive as shared memory through
+  PipeWire and are box-filtered to ~100 px wide on the CPU; the compositor is
+  asked for at most 60 frames per second.
+* **LEDs off** on suspend and shutdown (logind `PrepareForSleep` /
+  `PrepareForShutdown` with a short delay inhibitor), on lock (logind
+  `LockedHint`) and with the screensaver (`org.freedesktop.ScreenSaver`).
+* **Autostart** writes `~/.config/autostart/OpenGlow.desktop` (`--hidden`).
+* Settings live in `~/.config/dev.openglow.app/settings.json`.
+
+## Tests
 
 Run the tests and a headless end-to-end check:
 

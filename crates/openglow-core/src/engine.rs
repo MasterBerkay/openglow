@@ -40,7 +40,7 @@ pub trait SourceFactory: Send + 'static {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Blackout {
-    /// Windows is shutting down, restarting or logging off (never clears).
+    /// The system is shutting down, restarting or logging off.
     Shutdown,
     Sleep,
     DisplayOff,
@@ -83,7 +83,7 @@ enum Command {
     Stop,
 }
 
-/// Cheap, cloneable handle for other threads (e.g. the Windows power watcher).
+/// Cheap, cloneable handle for other threads (e.g. the power watcher).
 #[derive(Clone)]
 pub struct EngineController {
     tx: Sender<Command>,

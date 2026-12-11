@@ -483,6 +483,11 @@ document.addEventListener("visibilitychange", () => {
 
 window.addEventListener("DOMContentLoaded", async () => {
   setLang(getLang());
+  if ((await invoke<string>("get_platform")) !== "windows") {
+    // "Start with Windows" → "Start automatically at login"; explain the portal's screen picker.
+    $("#autostart-label").dataset.i18n = "autostart_login";
+    $("#monitor-hint-linux").hidden = false;
+  }
   settings = await invoke<Settings>("get_settings");
   monitors = await invoke<Monitor[]>("list_monitors");
   $<HTMLInputElement>("#autostart").checked = await invoke<boolean>("get_autostart");

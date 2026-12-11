@@ -1,0 +1,7 @@
+# OpenGlow: let the logged-in user talk to Robobloq / DX Light LED strips
+# (USB HID 1A86:FE07) without root. "uaccess" gives the user at the seat an ACL
+# on /dev/hidrawN. Must sort before 73-seat-late.rules, hence the 70.
+#
+# Install:  sudo install -m 644 70-openglow.rules /etc/udev/rules.d/
+#           sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="fe07", TAG+="uaccess"

@@ -86,13 +86,14 @@
 
         <div class="tab" id="tab-strip">
           <label class="toggle-row">
-            <span><strong data-i18n="autostart"></strong><small data-i18n="autostart_hint"></small></span>
+            <span><strong id="autostart-label" data-i18n="autostart"></strong><small data-i18n="autostart_hint"></small></span>
             <input type="checkbox" id="autostart" class="switch" />
           </label>
           <label class="select-row">
             <span data-i18n="monitor"></span>
             <select id="monitor"></select>
           </label>
+          <p class="hint" id="monitor-hint-linux" data-i18n="monitor_hint_linux" hidden></p>
           <div class="field" data-key="power_limit" data-min="0.05" data-max="1" data-step="0.01" data-fmt="pct"></div>
           <p class="hint" data-i18n="power_hint"></p>
           <div class="field" data-key="wb_r" data-min="0" data-max="1" data-step="0.01" data-fmt="pct"></div>
