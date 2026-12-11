@@ -31,6 +31,8 @@ struct Opened {
 
 enum PortalFailure {
     Declined,
+    /// The user picked another screen than the one set in OpenGlow.
+    WrongScreen(String),
     Other(String),
 }
 
@@ -62,6 +64,12 @@ pub fn run(config: Config, shared: Arc<Shared>, quit_rx: pw::channel::Receiver<(
             shared.end(Ended::Failed(
                 "screen sharing was declined; choose the display again in the settings".into(),
             ));
+            return;
+        }
+        Err(PortalFailure::WrongScreen(e)) => {
+            // Not "declined": the engine retries in a second and the picker shows again.
+            log::warn!("{e}");
+            shared.end(Ended::Failed(e));
             return;
         }
         Err(PortalFailure::Other(e)) => {
@@ -105,16 +113,21 @@ async fn open_portal(config: &Config) -> Result<Opened, PortalFailure> {
         .first()
         .cloned()
         .ok_or_else(|| PortalFailure::Other("the portal returned no screen".into()))?;
-    check_choice(config, stream.position(), stream.size());
+    if let Err(e) = check_choice(config, stream.position(), stream.size()) {
+        // Forget the token, or the wrong screen would be restored every time.
+        config.tokens.set(&config.key, None);
+        let _ = session.close().await;
+        return Err(PortalFailure::WrongScreen(e));
+    }
     let fd = proxy.open_pipe_wire_remote(&session, Default::default()).await?;
     log::info!("screen sharing started (PipeWire node {})", stream.pipe_wire_node_id());
     Ok(Opened { session, node_id: stream.pipe_wire_node_id(), fd })
 }
 
-/// The portal lets the user pick any screen. Log when that is not the one chosen
-/// in OpenGlow, so a wrong pick can be explained.
-fn check_choice(config: &Config, position: Option<(i32, i32)>, size: Option<(i32, i32)>) {
-    let (Some((x, y)), Some((w, h))) = (position, size) else { return };
+/// The portal lets the user pick any screen. Refuse a pick that is clearly
+/// another screen than the one chosen in OpenGlow (matched on position and size).
+fn check_choice(config: &Config, position: Option<(i32, i32)>, size: Option<(i32, i32)>) -> Result<(), String> {
+    let (Some((x, y)), Some((w, h))) = (position, size) else { return Ok(()) };
     let outputs = monitors::outputs();
     let picked = outputs.iter().find(|o| o.x == x && o.y == y && o.width as i32 == w && o.height as i32 == h);
     let wanted = match &config.monitor {
@@ -122,11 +135,18 @@ fn check_choice(config: &Config, position: Option<(i32, i32)>, size: Option<(i32
         None => outputs.iter().find(|o| o.primary),
     };
     match (picked, wanted) {
-        (Some(p), Some(w)) if p.name != w.name => {
-            log::warn!("the screen picked in the portal is {} but OpenGlow is set to {}", p.name, w.name)
+        (Some(p), Some(want)) if p.name != want.name => Err(format!(
+            "screen {} was shared, but OpenGlow is set to {}: choose {} in the screen sharing window",
+            p.name, want.name, want.name
+        )),
+        (Some(p), _) => {
+            log::info!("capturing {}", p.name);
+            Ok(())
         }
-        (Some(p), _) => log::info!("capturing {}", p.name),
-        _ => log::info!("capturing the screen at {x},{y} ({w}×{h})"),
+        _ => {
+            log::info!("capturing the screen at {x},{y} ({w}×{h})");
+            Ok(())
+        }
     }
 }
 
