@@ -10,12 +10,12 @@ use crate::backend::{Backend, update_settings};
 use fields::Field;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, ElementId, Entity,
+    Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, px, rgb, size,
+    WindowBounds, WindowOptions, div, px, rgb, rgba, size,
 };
-use gpui_component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _};
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_component::input::{InputEvent, InputState, NumberInput, NumberStep};
 use gpui_component::searchable_list::SearchableListItem;
@@ -23,7 +23,7 @@ use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_component::switch::Switch;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, IconName, IndexPath, Root, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Root, Sizable as _,
     StyledExt as _, Theme, ThemeMode, WindowExt as _, h_flex, v_flex,
 };
 use openglow_capture::MonitorInfo;
@@ -36,9 +36,15 @@ use std::time::Duration;
 
 /// How often the preview follows the strip while the window is visible.
 const REFRESH: Duration = Duration::from_millis(33);
-/// The purple of the logo, light enough to read on black.
-const ACCENT: u32 = 0x8f75ff;
-const ACCENT_HOVER: u32 = 0x7d62f0;
+/// The purple of the logo, muted so that the LED colours stand out.
+const ACCENT: u32 = 0x7666d8;
+const ACCENT_HOVER: u32 = 0x6a5acb;
+const BACKGROUND: u32 = 0x0f0f13;
+/// Cards and lines are translucent, so the glow behind them shines through.
+const CARD: u32 = 0xffffff0b;
+const LINE: u32 = 0xffffff12;
+const TRACK: u32 = 0xffffff12;
+const SELECTED: u32 = 0xffffff33;
 const LABEL_WIDTH: f32 = 150.;
 const MAX_LEDS_PER_SIDE: u16 = 200;
 
@@ -64,6 +70,8 @@ pub fn init(cx: &mut App) {
         theme.slider_thumb = rgb(0xffffff).into();
         theme.switch_thumb = rgb(0xffffff).into();
         theme.ring = accent;
+        theme.background = rgb(BACKGROUND).into();
+        theme.border = rgba(LINE).into();
     });
 }
 
@@ -79,7 +87,7 @@ pub fn show_window(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(620.), px(680.)),
+            size(px(600.), px(650.)),
             cx,
         ))),
         window_min_size: Some(size(px(520.), px(480.))),
@@ -360,9 +368,13 @@ impl MainView {
             .child(
                 h_flex()
                     .gap_2()
-                    .text_sm()
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .bg(rgba(TRACK))
+                    .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(div().size_2().rounded_full().bg(color))
+                    .child(div().size_1p5().rounded_full().bg(color))
                     .child(text),
             )
     }
@@ -376,17 +388,11 @@ impl MainView {
         let aspect = monitor
             .filter(|m| m.width > 0 && m.height > 0)
             .map_or(16. / 9., |m| m.width as f32 / m.height as f32);
-        div()
-            .h(px(250.))
-            .flex_none()
-            .rounded_xl()
-            .overflow_hidden()
-            .bg(rgb(0x050608))
-            .child(preview::preview(
-                &settings.layout,
-                self.status.colors.clone(),
-                aspect,
-            ))
+        div().h(px(220.)).flex_none().child(preview::preview(
+            &settings.layout,
+            self.status.colors.clone(),
+            aspect,
+        ))
     }
 
     /// Why the strip is off or not following the screen, if that is the case.
@@ -418,41 +424,114 @@ impl MainView {
     }
 
     fn mode(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
-        const MODES: [(Mode, &str); 3] = [
-            (Mode::Screen, "Screen"),
-            (Mode::Static, "Colour"),
-            (Mode::Off, "Off"),
+        const MODES: [(Mode, &str, &str); 3] = [
+            (Mode::Screen, "Screen", "icons/monitor.svg"),
+            (Mode::Static, "Colour", "icons/palette.svg"),
+            (Mode::Off, "Off", "icons/power.svg"),
         ];
-        h_flex().justify_center().child(
-            ButtonGroup::new("mode")
-                .outline()
-                .children(MODES.map(|(mode, label)| option(label, label, settings.mode == mode)))
-                .on_click(cx.listener(|_, selected: &Vec<usize>, _, cx| {
-                    if let Some((mode, _)) = selected.first().and_then(|i| MODES.get(*i)) {
-                        Self::change(cx, |s| s.mode = *mode);
-                    }
-                })),
-        )
+        segmented().children(MODES.map(|(mode, label, icon)| {
+            segment(label, label, settings.mode == mode, cx)
+                .when(settings.mode == mode, |button| button.primary())
+                .icon(Icon::empty().path(icon))
+                .flex_1()
+                .on_click(cx.listener(move |_, _, _, cx| Self::change(cx, |s| s.mode = mode)))
+        }))
     }
 
     fn style(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
-        ButtonGroup::new("style")
-            .outline()
+        let styles = [
+            (
+                "Game",
+                "Instant, low latency",
+                false,
+                settings.smoothing_ms <= 80.,
+            ),
+            (
+                "Movie",
+                "Calm and smooth",
+                true,
+                settings.smoothing_ms >= 200.,
+            ),
+        ];
+        segmented().children(styles.map(|(label, tooltip, movie, selected)| {
+            segment(label, label, selected, cx)
+                .small()
+                .tooltip(tooltip)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    Self::change(cx, |s| {
+                        s.smoothing_ms = if movie { 280. } else { 40. };
+                        s.letterbox |= movie;
+                    });
+                    view.sync_slider(Field::Smoothing, window, cx);
+                }))
+        }))
+    }
+
+    fn display(&self) -> Div {
+        row("Display")
             .child(
-                option("game", "Game", settings.smoothing_ms <= 80.)
-                    .tooltip("Instant, low latency"),
+                div()
+                    .flex_1()
+                    .child(Select::new(&self.display).accessibility_label("Display")),
             )
+            .when(cfg!(target_os = "linux"), |row| {
+                row.child(
+                    Button::new("reselect")
+                        .label("Choose again")
+                        .tooltip("Show the system's screen picker again")
+                        .ghost()
+                        .small()
+                        .on_click(|_, _, cx| cx.global::<Backend>().reselect_screen()),
+                )
+            })
+    }
+
+    fn autostart(&self, cx: &mut Context<Self>) -> Div {
+        toggle(
+            "Start at login",
+            "autostart",
+            self.autostart,
+            cx,
+            |view, on, cx| {
+                let autostart = &cx.global::<Backend>().autostart;
+                autostart.set_enabled(on);
+                view.autostart = autostart.is_enabled();
+                cx.notify();
+            },
+        )
+    }
+
+    fn advanced_header(&self, cx: &mut Context<Self>) -> Div {
+        let header = h_flex()
+            .id("advanced-row")
+            .min_h(px(32.))
+            .justify_between()
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _, _, cx| view.toggle_advanced(cx)))
+            .child(div().text_sm().child("Advanced"))
             .child(
-                option("movie", "Movie", settings.smoothing_ms >= 200.).tooltip("Calm and smooth"),
-            )
-            .on_click(cx.listener(|view, selected: &Vec<usize>, window, cx| {
-                let movie = selected.first() == Some(&1);
-                Self::change(cx, |s| {
-                    s.smoothing_ms = if movie { 280. } else { 40. };
-                    s.letterbox |= movie;
-                });
-                view.sync_slider(Field::Smoothing, window, cx);
-            }))
+                Button::new("advanced")
+                    .icon(if self.advanced {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .accessibility_label("Advanced")
+                    .aria_expanded(self.advanced)
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        // The row reacts to clicks as well.
+                        cx.stop_propagation();
+                        view.toggle_advanced(cx);
+                    })),
+            );
+        div().child(header)
+    }
+
+    fn toggle_advanced(&mut self, cx: &mut Context<Self>) {
+        self.advanced = !self.advanced;
+        cx.notify();
     }
 
     fn sync_slider(&self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
@@ -476,7 +555,7 @@ impl MainView {
             }))
             .child(
                 div()
-                    .w(px(56.))
+                    .w(px(52.))
                     .text_sm()
                     .text_right()
                     .text_color(cx.theme().muted_foreground)
@@ -486,47 +565,77 @@ impl MainView {
 
     fn advanced(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
-            .gap_6()
-            .child(
-                section("Picture", cx)
-                    .child(self.slider(Field::Smoothing, settings, cx))
-                    .child(self.slider(Field::Ambience, settings, cx))
-                    .child(hint("Mixes the average colour of the whole picture into every LED.", cx))
-                    .child(self.slider(Field::Saturation, settings, cx))
-                    .child(self.slider(Field::Gamma, settings, cx))
-                    .child(self.slider(Field::BlackLevel, settings, cx))
-                    .child(self.slider(Field::Fps, settings, cx))
-                    .child(toggle("Ignore black bars", "letterbox", settings.letterbox, cx, |_, on, cx| {
-                        Self::change(cx, |s| s.letterbox = on)
-                    })),
-            )
-            .child(
-                section("White balance", cx)
-                    .child(hint("Show a white screen. If the strip looks yellow, lower red and green a little.", cx))
-                    .child(self.slider(Field::Red, settings, cx))
-                    .child(self.slider(Field::Green, settings, cx))
-                    .child(self.slider(Field::Blue, settings, cx)),
-            )
-            .child(
-                section("Strip", cx)
-                    .child(self.slider(Field::PowerLimit, settings, cx))
-                    .child(hint("Higher is brighter, but asks more of your USB port. 33 % is a safe value.", cx))
-                    .child(
-                        row("Colour order")
-                            .child(div().w(px(120.)).child(Select::new(&self.color_order).accessibility_label("Colour order"))),
+            .gap_5()
+            .child(section(
+                "Picture",
+                [
+                    self.slider(Field::Smoothing, settings, cx),
+                    with_hint(
+                        self.slider(Field::Ambience, settings, cx),
+                        "Mixes the average colour of the whole picture into every LED.",
+                        cx,
                     ),
-            )
+                    self.slider(Field::Saturation, settings, cx),
+                    self.slider(Field::Gamma, settings, cx),
+                    self.slider(Field::BlackLevel, settings, cx),
+                    self.slider(Field::Fps, settings, cx),
+                    toggle(
+                        "Ignore black bars",
+                        "letterbox",
+                        settings.letterbox,
+                        cx,
+                        |_, on, cx| Self::change(cx, |s| s.letterbox = on),
+                    ),
+                ],
+                cx,
+            ))
+            .child(section(
+                "White balance",
+                [
+                    self.slider(Field::Red, settings, cx),
+                    self.slider(Field::Green, settings, cx),
+                    with_hint(
+                        self.slider(Field::Blue, settings, cx),
+                        "Show a white screen. If the strip looks yellow, lower red and green a little.",
+                        cx,
+                    ),
+                ],
+                cx,
+            ))
+            .child(section(
+                "Strip",
+                [
+                    with_hint(
+                        self.slider(Field::PowerLimit, settings, cx),
+                        "Higher is brighter, but asks more of your USB port. 33 % is a safe value.",
+                        cx,
+                    ),
+                    row("Colour order").justify_between().child(
+                        div().w(px(120.)).child(
+                            Select::new(&self.color_order).accessibility_label("Colour order"),
+                        ),
+                    ),
+                ],
+                cx,
+            ))
             .child(self.layout(settings, cx))
             .child(
                 h_flex()
                     .justify_between()
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(stats(&self.status)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(stats(&self.status)),
+                    )
                     .child(
                         Button::new("reset")
                             .label("Reset to defaults")
                             .ghost()
                             .small()
-                            .on_click(cx.listener(|view, _, window, cx| view.confirm_reset(window, cx))),
+                            .on_click(
+                                cx.listener(|view, _, window, cx| view.confirm_reset(window, cx)),
+                            ),
                     ),
             )
     }
@@ -559,52 +668,52 @@ impl MainView {
                 self.edge(index, *edge, range, count, cx)
             })
             .collect();
-        section("LED layout", cx)
-            .child(hint(
-                "Sides in the order the strip runs, starting at LED 1.",
-                cx,
-            ))
-            .children(edges)
+        let buttons = h_flex()
+            .min_h(px(32.))
+            .gap_2()
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("add-edge")
-                            .label("Add side")
-                            .outline()
-                            .small()
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.change_edges(
-                                    |edges| {
-                                        edges.push(Edge {
-                                            side: Side::Bottom,
-                                            count: 10,
-                                        })
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        Button::new("test-pattern")
-                            .label("Test pattern")
-                            .tooltip("Left red, top green, right blue, bottom white")
-                            .outline()
-                            .small()
-                            .on_click(|_, _, cx| cx.global::<Backend>().test_pattern()),
-                    )
-                    .child(div().flex_1())
-                    .child(div().text_sm().text_color(color).child(summary)),
+                Button::new("add-edge")
+                    .label("Add side")
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.change_edges(
+                            |edges| {
+                                edges.push(Edge {
+                                    side: Side::Bottom,
+                                    count: 10,
+                                })
+                            },
+                            window,
+                            cx,
+                        );
+                    })),
             )
-            .child(toggle(
-                "Clockwise, seen from your seat",
-                "clockwise",
-                settings.layout.clockwise,
-                cx,
-                |_, on, cx| Self::change(cx, |s| s.layout.clockwise = on),
-            ))
-            .child(self.slider(Field::Depth, settings, cx))
+            .child(
+                Button::new("test-pattern")
+                    .label("Test pattern")
+                    .tooltip("Left red, top green, right blue, bottom white")
+                    .outline()
+                    .small()
+                    .on_click(|_, _, cx| cx.global::<Backend>().test_pattern()),
+            )
+            .child(div().flex_1())
+            .child(div().text_sm().text_color(color).child(summary));
+        let mut rows = edges;
+        rows.push(with_hint(
+            buttons,
+            "Sides in the order the strip runs, starting at LED 1.",
+            cx,
+        ));
+        rows.push(toggle(
+            "Clockwise, seen from your seat",
+            "clockwise",
+            settings.layout.clockwise,
+            cx,
+            |_, on, cx| Self::change(cx, |s| s.layout.clockwise = on),
+        ));
+        rows.push(self.slider(Field::Depth, settings, cx));
+        section("LED layout", rows, cx)
     }
 
     fn edge(
@@ -614,7 +723,7 @@ impl MainView {
         range: String,
         count: &Entity<InputState>,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Div {
         const SIDES: [(Side, &str); 4] = [
             (Side::Left, "Left"),
             (Side::Top, "Top"),
@@ -630,23 +739,24 @@ impl MainView {
                     .text_color(cx.theme().muted_foreground)
                     .child(range),
             )
-            .child(
-                ButtonGroup::new(("side", index))
-                    .outline()
-                    .small()
-                    .children(SIDES.map(|(side, label)| option(label, label, edge.side == side)))
-                    .on_click(cx.listener(move |_, selected: &Vec<usize>, _, cx| {
-                        if let Some((side, _)) = selected.first().and_then(|i| SIDES.get(*i)) {
-                            Self::change(cx, |s| {
-                                if let Some(edge) = s.layout.edges.get_mut(index) {
-                                    edge.side = *side;
-                                }
-                            });
+            .child(segmented().children(SIDES.map(|(side, label)| {
+                segment(
+                    SharedString::from(format!("side-{index}-{label}")),
+                    label,
+                    edge.side == side,
+                    cx,
+                )
+                .xsmall()
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    Self::change(cx, |s| {
+                        if let Some(edge) = s.layout.edges.get_mut(index) {
+                            edge.side = side;
                         }
-                    })),
-            )
+                    });
+                }))
+            })))
             .child(
-                div().w(px(110.)).child(
+                div().w(px(96.)).child(
                     NumberInput::new(count)
                         .small()
                         .accessibility_label("Number of LEDs"),
@@ -686,90 +796,83 @@ impl MainView {
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = Self::settings(cx).clone();
+        let mut main = vec![self.slider(Field::Brightness, &settings, cx)];
+        match settings.mode {
+            Mode::Screen => {
+                main.push(
+                    row("Style")
+                        .justify_between()
+                        .child(self.style(&settings, cx)),
+                );
+                main.push(self.display());
+            }
+            Mode::Static => main.push(
+                row("Colour")
+                    .justify_between()
+                    .child(ColorPicker::new(&self.color).accessibility_label("Colour")),
+            ),
+            Mode::Off => {}
+        }
+        let page = v_flex()
+            .relative()
+            .w_full()
+            .max_w(px(680.))
+            .mx_auto()
+            .p_5()
+            .gap_4()
+            .child(self.header(cx))
+            .child(self.preview(&settings))
+            .children(self.notice(cx))
+            .child(self.mode(&settings, cx))
+            .child(card(main))
+            .child(card([self.autostart(cx), self.advanced_header(cx)]))
+            .when(self.advanced, |page| {
+                page.child(self.advanced(&settings, cx))
+            });
         div()
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
                 div().id("page").size_full().overflow_y_scroll().child(
-                    v_flex()
+                    div()
+                        .relative()
                         .w_full()
-                        .max_w(px(760.))
-                        .mx_auto()
-                        .p_6()
-                        .gap_5()
-                        .child(self.header(cx))
-                        .child(self.preview(&settings))
-                        .children(self.notice(cx))
-                        .child(self.mode(&settings, cx))
-                        .child(self.slider(Field::Brightness, &settings, cx))
-                        .when(settings.mode == Mode::Static, |page| {
-                            page.child(
-                                row("Colour").child(
-                                    ColorPicker::new(&self.color).accessibility_label("Colour"),
-                                ),
-                            )
-                        })
-                        .when(settings.mode == Mode::Screen, |page| {
-                            page.child(row("Style").child(self.style(&settings, cx)))
-                                .child(
-                                    row("Display")
-                                        .child(
-                                            div().flex_1().child(
-                                                Select::new(&self.display)
-                                                    .accessibility_label("Display"),
-                                            ),
-                                        )
-                                        .when(cfg!(target_os = "linux"), |row| {
-                                            row.child(
-                                                Button::new("reselect")
-                                                    .label("Choose again")
-                                                    .tooltip(
-                                                        "Show the system's screen picker again",
-                                                    )
-                                                    .ghost()
-                                                    .on_click(|_, _, cx| {
-                                                        cx.global::<Backend>().reselect_screen()
-                                                    }),
-                                            )
-                                        }),
-                                )
-                        })
-                        .child(toggle(
-                            "Start at login",
-                            "autostart",
-                            self.autostart,
-                            cx,
-                            |view, on, cx| {
-                                let autostart = &cx.global::<Backend>().autostart;
-                                autostart.set_enabled(on);
-                                view.autostart = autostart.is_enabled();
-                                cx.notify();
-                            },
-                        ))
-                        .child(
-                            h_flex().child(
-                                Button::new("advanced")
-                                    .label("Advanced")
-                                    .icon(if self.advanced {
-                                        IconName::ChevronDown
-                                    } else {
-                                        IconName::ChevronRight
-                                    })
-                                    .aria_expanded(self.advanced)
-                                    .ghost()
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.advanced = !view.advanced;
-                                        cx.notify();
-                                    })),
-                            ),
-                        )
-                        .when(self.advanced, |page| {
-                            page.child(self.advanced(&settings, cx))
-                        }),
+                        .child(preview::aura(&settings.layout, &self.status.colors))
+                        .child(page),
                 ),
             )
     }
+}
+
+/// Rows on a rounded surface, with a line between them.
+fn card(rows: impl IntoIterator<Item = Div>) -> Div {
+    v_flex()
+        .rounded_xl()
+        .border_1()
+        .border_color(rgba(LINE))
+        .bg(rgba(CARD))
+        .children(rows.into_iter().enumerate().map(|(i, row)| {
+            div()
+                .px_4()
+                .py_2()
+                .when(i > 0, |d| d.border_t_1().border_color(rgba(LINE)))
+                .child(row)
+        }))
+}
+
+fn section(title: &'static str, rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
+    v_flex()
+        .gap_2()
+        .child(
+            div()
+                .px_1()
+                .text_sm()
+                .font_semibold()
+                .text_color(cx.theme().muted_foreground)
+                .child(title),
+        )
+        .child(card(rows))
 }
 
 fn row(label: &'static str) -> Div {
@@ -779,28 +882,42 @@ fn row(label: &'static str) -> Div {
         .child(div().w(px(LABEL_WIDTH)).flex_none().text_sm().child(label))
 }
 
-/// One choice of a button group.
-fn option(id: &'static str, label: &'static str, selected: bool) -> Button {
+fn with_hint(row: Div, hint: &'static str, cx: &App) -> Div {
+    v_flex().child(row).child(
+        div()
+            .pb_1()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(hint),
+    )
+}
+
+/// The track of a segmented control; fill it with [`segment`]s.
+fn segmented() -> Div {
+    h_flex().gap_1().p_1().rounded_lg().bg(rgba(TRACK))
+}
+
+/// One choice of a segmented control.
+fn segment(id: impl Into<ElementId>, label: &'static str, selected: bool, cx: &App) -> Button {
+    // The component paints a custom colour at 20 % until the button is hovered.
+    let (color, hover, text) = if selected {
+        (gpui::white(), SELECTED, cx.theme().foreground)
+    } else {
+        (
+            gpui::transparent_black(),
+            TRACK,
+            cx.theme().muted_foreground,
+        )
+    };
+    let variant = ButtonCustomVariant::new(cx)
+        .color(color)
+        .hover(rgba(hover).into())
+        .active(rgba(SELECTED).into())
+        .foreground(text);
     Button::new(id)
         .label(label)
-        .selected(selected)
-        .when(selected, |button| button.primary())
-}
-
-fn section(title: &'static str, cx: &App) -> Div {
-    v_flex()
-        .gap_2()
-        .pt_4()
-        .border_t_1()
-        .border_color(cx.theme().border)
-        .child(div().text_sm().font_semibold().child(title))
-}
-
-fn hint(text: &'static str, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
+        .custom(variant)
+        .toggled(selected)
 }
 
 fn toggle(

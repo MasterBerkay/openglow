@@ -11,7 +11,79 @@ use openglow_core::protocol::Rgb;
 const MARGIN: f32 = 40.0;
 /// Distance between the screen edge and the LEDs.
 const LED_GAP: f32 = 14.0;
-const LED_SIZE: f32 = 6.0;
+const LED_SIZE: f32 = 5.0;
+/// Strength of the glow behind the page; low, so text stays easy to read.
+const AURA_OPACITY: f32 = 0.36;
+
+/// A soft glow at the top of the page in the colours of the strip.
+pub fn aura(layout: &Layout, colors: &[Rgb]) -> impl IntoElement + use<> {
+    let colors = [Side::Left, Side::Top, Side::Right].map(|side| side_color(layout, colors, side));
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            for (color, (x, y)) in colors
+                .into_iter()
+                .zip([(0.2, 0.55), (0.5, 0.3), (0.8, 0.55)])
+            {
+                let Some(color) = color else { continue };
+                let center = point(
+                    bounds.left() + bounds.size.width * x,
+                    bounds.top() + bounds.size.height * y,
+                );
+                let spot = Bounds::centered_at(center, size(bounds.size.width * 0.3, px(60.)));
+                let glow = BoxShadow {
+                    color: Rgba {
+                        a: AURA_OPACITY * brightness(color).sqrt(),
+                        ..soften(color)
+                    }
+                    .into(),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(110.),
+                    spread_radius: px(30.),
+                    inset: false,
+                };
+                window.paint_drop_shadows(spot, px(30.).into(), &[glow]);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .w_full()
+    .h(px(320.))
+}
+
+/// The average colour of the LEDs on one side.
+fn side_color(layout: &Layout, colors: &[Rgb], side: Side) -> Option<Rgb> {
+    let sides = layout
+        .edges
+        .iter()
+        .flat_map(|edge| std::iter::repeat_n(edge.side, edge.count as usize));
+    let mut sum = [0u32; 3];
+    let mut count = 0;
+    for (_, c) in sides.zip(colors).filter(|(s, _)| *s == side) {
+        sum = [
+            sum[0] + c.r as u32,
+            sum[1] + c.g as u32,
+            sum[2] + c.b as u32,
+        ];
+        count += 1;
+    }
+    let [r, g, b] = sum.map(|channel| channel.checked_div(count).unwrap_or(0) as u8);
+    (count > 0).then_some(Rgb { r, g, b })
+}
+
+/// The colour at full brightness, but with less saturation.
+fn soften(c: Rgb) -> Rgba {
+    let max = brightness(c).max(0.01);
+    let channel = |v: u8| 0.25 + 0.75 * (v as f32 / 255. / max);
+    Rgba {
+        r: channel(c.r),
+        g: channel(c.g),
+        b: channel(c.b),
+        a: 1.,
+    }
+}
 
 pub fn preview(layout: &Layout, colors: Vec<Rgb>, aspect: f32) -> impl IntoElement + use<> {
     let sides: Vec<Side> = layout
@@ -53,13 +125,13 @@ fn paint(
         if strength > 0.02 {
             let glow = BoxShadow {
                 color: Rgba {
-                    a: 0.75 * (strength * 1.5).min(1.0),
+                    a: 0.45 * (strength * 1.5).min(1.0),
                     ..to_rgba(*color)
                 }
                 .into(),
                 offset: point(px(0.), px(0.)),
-                blur_radius: px(18.),
-                spread_radius: px(5.),
+                blur_radius: px(16.),
+                spread_radius: px(4.),
                 inset: false,
             };
             window.paint_drop_shadows(dot(*center), px(LED_SIZE / 2.).into(), &[glow]);
@@ -75,8 +147,8 @@ fn paint(
     }
     window.paint_quad(quad(
         screen,
-        px(8.),
-        rgb(0x0b0d12),
+        px(10.),
+        rgb(0x0b0b0f),
         px(1.),
         rgba(0xffffff1f),
         Default::default(),
@@ -135,6 +207,21 @@ mod tests {
             assert!((screen.size.width / screen.size.height - 16. / 9.).abs() < 0.01);
             assert!(screen.left() >= px(MARGIN - 0.1) && screen.top() >= px(MARGIN - 0.1));
         }
+    }
+
+    #[test]
+    fn a_side_glows_in_the_average_of_its_own_leds() {
+        let layout = Layout::default();
+        let mut colors = vec![Rgb::BLACK; layout.led_count()];
+        let left = layout.edges[0].count as usize;
+        for (i, color) in colors[..left].iter_mut().enumerate() {
+            color.r = if i == 0 { 0 } else { 200 };
+        }
+        let average = side_color(&layout, &colors, Side::Left).unwrap();
+        assert_eq!(average.r as usize, 200 * (left - 1) / left);
+        assert_eq!(side_color(&layout, &colors, Side::Right), Some(Rgb::BLACK));
+        assert_eq!(side_color(&layout, &colors, Side::Bottom), None);
+        assert_eq!(side_color(&layout, &[], Side::Left), None);
     }
 
     #[test]
