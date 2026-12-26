@@ -1,154 +1,126 @@
+<div align="center">
+
+<img src="app/icons/128x128.png" width="96" alt="">
+
 # OpenGlow
 
-Open-source ambilight for **Robobloq / DX Light / QuikLight** USB LED strips
-(USB HID `1A86:FE07`) — a lightweight, fast replacement for the vendor's DX Light app.
-Runs on **Windows 10/11** and **Linux** (Wayland).
+**Open-source ambilight for Robobloq / DX Light / QuikLight USB LED strips.**
 
-* **No frame drops in games.** On Windows, screen capture uses DXGI Desktop
-  Duplication: the frame stays on the GPU, is downscaled there with mipmaps,
-  and only a tiny image (~160×90) is read back. DX Light copies the whole
-  desktop through GDI up to ~100 times per second, which is what makes games
-  stutter. On Linux, frames come from the compositor through the
-  xdg-desktop-portal ScreenCast interface and PipeWire, capped at 60 per second.
-* **One colour per LED** instead of one per 16×9 grid cell, averaged in linear
-  light, with frame-rate independent smoothing.
-* **White stays white.** A strip-wide power budget replaces DX Light's
-  per-LED limit that turns white into grey.
-* **Letterbox detection** that also works for paused videos and with titles or
-  player controls inside the bars, plus an **ambience** mix for dark scenes.
-* **HDR aware**: with Windows HDR on, frames are captured as FP16 scRGB and
-  tone-mapped against your SDR white level instead of the washed-out 8-bit copy.
-  On Linux the compositor already hands over SDR-mapped frames (tested with
-  KDE Plasma HDR).
-* **LEDs turn off automatically** on shutdown/restart/log off, sleep, display
-  off, lock and screensaver, and fade back in afterwards.
-* Starts at login (hidden in the tray, can be switched off) and only ever
-  runs once: opening it again brings the running window to the front.
-* Saturation, gamma, black level, white balance, game/movie presets, static
-  colour, tray icon.
-* ~10 MB, written in Rust with a [Tauri](https://tauri.app) UI.
+A fast, native replacement for the vendor's DX Light app, for Windows 10/11 and Linux (Wayland).
+Written entirely in Rust, with a [GPUI](https://gpui.rs) interface.
 
-Status: works on Windows and on Linux. The Linux version is developed and
-tested on CachyOS with KDE Plasma 6 (Wayland); other desktops with a
-ScreenCast portal (GNOME, wlroots/Hyprland) should work too.
+<img src="docs/images/openglow.png" width="720" alt="The OpenGlow window: a live preview of the LEDs around the screen, with the mode, brightness, style and display below it">
 
-## Repository layout
+</div>
 
-| Path | What |
+## Features
+
+* **No frame drops in games.** On Windows, the frame stays on the GPU (DXGI Desktop Duplication), is
+  downscaled there, and only a tiny image is read back. DX Light copies the whole desktop through GDI
+  up to ~100 times per second, which is what makes games stutter. On Linux, frames come from the
+  compositor through PipeWire, at most 60 per second.
+* **One colour per LED** instead of one per 16×9 grid cell, averaged in linear light, with smoothing
+  that does not depend on the frame rate.
+* **White stays white.** A power budget for the whole strip replaces DX Light's per-LED limit that
+  turns white into grey, and extra saturation leaves white and grey alone.
+* **Ignores black bars**, also in paused videos and with titles or player controls inside the bars.
+* **HDR aware.** Windows HDR is tone-mapped against your SDR white level. On Linux, the compositor
+  already delivers SDR-mapped frames (tested with KDE Plasma HDR).
+* **LEDs off when you are away:** on shutdown, sleep, lock and screensaver, and on Windows when the
+  display turns off. They fade back in afterwards.
+* **Stays out of the way.** OpenGlow starts at login in the system tray. Closing the window keeps the
+  strip in sync.
+
+## Using it
+
+Quit DX Light first; both apps would fight over the strip.
+
+The window shows what you need every day: **Screen**, **Colour** or **Off**, the brightness, a
+**Game** (instant) or **Movie** (calm) style, and the display to follow. Everything else is under
+**Advanced**: picture tuning, white balance, the power limit, and the LED layout with a test pattern.
+
+### Supported hardware
+
+Tested with the DX Light "PC SYNC Backlight" (device ID `000603`, 63 LEDs, firmware 1.8.2). Other
+strips on the same Robobloq platform (USB `1A86:FE07`) should work: set up **Advanced → LED layout**
+and check it with **Test pattern**.
+
+### Linux notes
+
+* You need a Wayland session, a Vulkan or OpenGL driver, and a desktop portal with ScreenCast support
+  (`xdg-desktop-portal-kde`, `-gnome` or `-wlr`). Developed on CachyOS with KDE Plasma 6; GNOME and
+  wlroots compositors should work too.
+* The first time, the system asks which screen to share. Pick the one set in OpenGlow; the choice is
+  remembered. **Choose again** next to the display shows the picker again.
+* If OpenRGB controls your other lights, disable its "Robobloq Monitor Light Strip" detector.
+* Turning the screen off through power management without locking does not turn the LEDs off.
+* Settings are in `~/.config/dev.openglow.app/`. On Windows they are in `%APPDATA%\dev.openglow.app\`.
+
+## Building
+
+You need stable [Rust](https://rustup.rs). There is no Node.js, web view or other toolkit involved.
+
+```bash
+cargo run --release -p openglow
+```
+
+### Linux
+
+| Distribution | Packages |
 |---|---|
-| `crates/openglow-core` | Protocol, HID device, LED layout, colour pipeline, sync engine (platform independent) |
-| `crates/openglow-capture` | Screen capture backends (`dxgi.rs` for Windows, `linux/` for PipeWire) |
-| `app/` | Tauri app: `src-tauri/` (Rust shell) and `src/` (TypeScript UI) |
-| `packaging/linux/` | udev rule, its post-install hook and the desktop entry for the Linux packages |
-| `packaging/arch/` | `PKGBUILD` for an Arch / CachyOS package |
-| `docs/` | Protocol and DX Light analysis notes |
-| `tools/hidtest/` | Small Node.js scripts used to verify the protocol on hardware |
+| Arch / CachyOS | `clang pkgconf libpipewire libxcb libxkbcommon libxkbcommon-x11 systemd-libs vulkan-icd-loader wayland` |
+| Debian / Ubuntu | `build-essential clang pkg-config libpipewire-0.3-dev libudev-dev libwayland-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
 
-## Building (Windows)
-
-Requirements: [Rust](https://rustup.rs) (stable, MSVC), Node.js 20+, Visual Studio
-Build Tools with the C++ workload, and WebView2 (preinstalled on Windows 11).
-
-```bash
-cd app
-npm install
-npm run tauri dev      # development
-npm run tauri build    # release build + NSIS installer in target/release/bundle
-```
-
-The installer (`target/release/bundle/nsis/OpenGlow_<version>_x64-setup.exe`)
-installs per user, without admin rights. Settings live in
-`%APPDATA%\dev.openglow.app\settings.json`.
-
-## Building (Linux)
-
-Requirements (Arch / CachyOS names): `rustup` (then `rustup default stable`),
-`npm`, `webkit2gtk-4.1`, `libayatana-appindicator`, `pipewire`, `clang`
-(PipeWire bindings), `hidapi`/`systemd-libs` (libudev), and a desktop portal
-with ScreenCast support (`xdg-desktop-portal-kde`, `-gnome` or `-wlr`).
-
-```bash
-cd app
-npm install
-npm run tauri dev      # development
-npm run tauri build    # AppImage + .deb in target/release/bundle
-```
-
-On Arch / CachyOS, build a native package instead (binary in `/usr/bin`,
-menu entry, icons and the udev rule):
-
-```bash
-cd packaging/arch
-makepkg -f
-sudo pacman -U openglow-*.pkg.tar.zst
-```
-
-Without the package, the strip needs a udev rule so that your user may open
-`/dev/hidrawN` (the `.deb` installs it; OpenRGB's own rules also cover this strip):
+Your user needs access to the strip. The Arch and Debian packages arrange this; otherwise install the
+udev rule yourself:
 
 ```bash
 sudo install -m 644 packaging/linux/70-openglow.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
 ```
 
-How it works on Linux:
+Packages:
 
-* **Capture**: the ScreenCast portal shows its screen picker once; pick the
-  same screen as the one set in OpenGlow (a different pick is refused and the
-  picker shows again). The choice is kept with a restore token in
-  `~/.config/dev.openglow.app/screencast-tokens.json` (one per display chosen
-  in OpenGlow), and the stream stays open while the LEDs are off. **Choose
-  screen again** in the Strip tab forgets the choice and shows the picker.
-  Frames arrive as shared memory through PipeWire and are box-filtered to
-  ~100 px wide on the CPU; the compositor is asked for at most 60 frames per
-  second.
-* **LEDs off** on suspend and shutdown (logind `PrepareForSleep` /
-  `PrepareForShutdown` with a short delay inhibitor), on lock (logind
-  `LockedHint`) and with the screensaver (`org.freedesktop.ScreenSaver`).
-* **Autostart** writes `~/.config/autostart/OpenGlow.desktop` (`--hidden`);
-  it is refreshed at every start, so it follows the installed executable.
-* If OpenRGB also controls your RGB, disable its "Robobloq Monitor Light
-  Strip" detector (or leave the strip out of your profiles), otherwise both
-  apps write to the strip.
-* Settings live in `~/.config/dev.openglow.app/settings.json`.
+```bash
+cd packaging/arch && makepkg -si     # Arch / CachyOS
+cargo deb -p openglow                # .deb, needs: cargo install cargo-deb
+packaging/linux/appimage.sh          # AppImage, needs linuxdeploy
+```
 
-Known limitations on Linux:
+### Windows
 
-* Wayland with a ScreenCast portal is required (X11 sessions are not supported).
-* If the screen is turned off by power management while the session is not
-  locked, the LEDs keep the last colours (lock, screensaver, sleep and
-  shutdown do turn them off).
-* Frames are read back through shared memory; DMA-BUF with GPU downscaling
-  (like the Windows path) is not implemented yet.
+Install the Visual Studio Build Tools with the C++ workload and a Windows SDK, which has the shader
+compiler that release builds need. Then create the installer:
 
-## Tests
+```powershell
+cargo install cargo-packager --locked
+cargo packager --release -p openglow -f nsis
+```
 
-Run the tests and a headless end-to-end check:
+It installs per user, without admin rights.
+
+## Development
+
+| Path | What |
+|---|---|
+| `app/` | The app: GPUI window (`src/ui/`), tray, autostart, single instance and power events |
+| `crates/openglow-core` | Protocol, HID device, LED layout, colour pipeline and sync engine |
+| `crates/openglow-capture` | Screen capture: DXGI on Windows, PipeWire on Linux |
+| `packaging/` | Arch and Debian packages, AppImage script, udev rule and desktop entry |
+| `docs/` | Notes on the protocol and on how DX Light works |
 
 ```bash
 cargo test --workspace
-cargo run --release -p openglow-capture --example sync -- 20     # screen → strip
 cargo run --release -p openglow-capture --example pattern -- 5   # strip only: test pattern, then white
+cargo run --release -p openglow-capture --example sync -- 20     # screen → strip, without the app
+RUST_LOG=info cargo run -p openglow                              # with logging
 ```
 
-Quit DX Light first: both apps would fight over the strip.
-
-## Supported hardware
-
-Tested with the DX Light "PC SYNC Backlight" (device id `000603`, 63 LEDs,
-firmware 1.8.2). Other strips on the same Robobloq platform (`1A86:FE07`)
-should work; adjust the LED layout in the **Layout** tab and use the test
-pattern to check it.
-
-## Protocol
-
-See [`docs/DXLight-reverse-engineering.md`](docs/DXLight-reverse-engineering.md).
-In short: HID output reports of 64 bytes (report id 0), packets
-`"SC" | len u16BE | seq | 0x80 | [start, R, G, B, end]… | sum mod 256`.
-
-The protocol was re-implemented from observation for interoperability; no
-vendor code is included in this repository.
+The strip takes 64-byte HID reports with packets of the form
+`"SC" | len u16BE | seq | 0x80 | [start, R, G, B, end]… | sum mod 256`. The full description is in
+[docs/DXLight-reverse-engineering.md](docs/DXLight-reverse-engineering.md). The protocol was
+reimplemented from observation for interoperability; this repository contains no vendor code.
 
 ## License
 
-MIT
+[MIT](LICENSE)

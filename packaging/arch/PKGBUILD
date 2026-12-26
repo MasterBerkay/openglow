@@ -6,18 +6,18 @@
 # built from the working tree two folders up (whatever is checked out there).
 
 pkgname=openglow
-pkgver=0.1.0
-pkgrel=2
+pkgver=0.2.0
+pkgrel=1
 pkgdesc="Open-source ambilight for Robobloq / DX Light USB LED strips"
 arch=('x86_64')
 url="https://github.com/MasterBerkay/openglow"
 license=('MIT')
-depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'pipewire' 'systemd-libs'
-         'xdg-desktop-portal')
+depends=('libpipewire' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'systemd-libs'
+         'vulkan-icd-loader' 'wayland' 'xdg-desktop-portal')
 optdepends=('xdg-desktop-portal-kde: screen capture on KDE Plasma'
             'xdg-desktop-portal-gnome: screen capture on GNOME'
             'xdg-desktop-portal-wlr: screen capture on wlroots compositors')
-makedepends=('cargo' 'npm' 'clang' 'pkgconf')
+makedepends=('cargo' 'clang' 'pkgconf')
 options=('!lto' '!debug')
 install=openglow.install
 
@@ -28,10 +28,9 @@ pkgver() {
 }
 
 build() {
-  cd "$(_root)/app"
-  npm ci
-  # Release binary with the UI embedded; no AppImage/deb.
-  npm run tauri build -- --no-bundle
+  cd "$(_root)"
+  # The package is taken from target/ below, wherever cargo is set to build.
+  CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked -p openglow
 }
 
 package() {
@@ -39,7 +38,7 @@ package() {
   install -Dm755 "$root/target/release/openglow" "$pkgdir/usr/bin/openglow"
   install -Dm644 "$root/packaging/linux/openglow.desktop" "$pkgdir/usr/share/applications/openglow.desktop"
   install -Dm644 "$root/packaging/linux/70-openglow.rules" "$pkgdir/usr/lib/udev/rules.d/70-openglow.rules"
-  local icons="$root/app/src-tauri/icons"
+  local icons="$root/app/icons"
   install -Dm644 "$icons/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/openglow.png"
   install -Dm644 "$icons/64x64.png" "$pkgdir/usr/share/icons/hicolor/64x64/apps/openglow.png"
   install -Dm644 "$icons/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/openglow.png"

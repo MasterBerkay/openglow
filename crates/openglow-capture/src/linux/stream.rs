@@ -5,6 +5,7 @@ use super::monitors;
 use super::tokens::TokenStore;
 use super::{Ended, PortalState, Shared};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
+use ashpd::zbus::block_on;
 use ashpd::desktop::{PersistMode, ResponseError, Session};
 use pipewire as pw;
 use pw::properties::properties;
@@ -48,21 +49,12 @@ impl From<ashpd::Error> for PortalFailure {
 }
 
 pub fn run(config: Config, shared: Arc<Shared>, quit_rx: pw::channel::Receiver<()>, portal: PortalState) {
-    let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() {
-        Ok(rt) => rt,
-        Err(e) => {
-            portal.finish(config.generation, &config.key, false);
-            shared.end(Ended::Failed(format!("could not start the async runtime: {e}")));
-            return;
-        }
-    };
-
-    let opened = rt.block_on(open_portal(&config, &portal));
+    let opened = block_on(open_portal(&config, &portal));
     portal.finish(config.generation, &config.key, matches!(opened, Err(PortalFailure::Declined)));
     if !portal.is_current(config.generation) {
         // Given up on (timeout or "choose screen again"); a newer request took over.
         if let Ok(o) = opened {
-            let _ = rt.block_on(o.session.close());
+            let _ = block_on(o.session.close());
         }
         return;
     }
@@ -94,7 +86,7 @@ pub fn run(config: Config, shared: Arc<Shared>, quit_rx: pw::channel::Receiver<(
         log::warn!("PipeWire: {e}");
         shared.end(Ended::Lost(format!("PipeWire: {e}")));
     }
-    let _ = rt.block_on(opened.session.close());
+    let _ = block_on(opened.session.close());
     log::info!("screen capture stopped");
 }
 

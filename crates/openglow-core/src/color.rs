@@ -28,6 +28,42 @@ fn linear_to_srgb(c: f32) -> f32 {
     if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
+fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Saturation change around the luma (grey) point, without hue shift.
+///
+/// * A boost (`sat > 1`) is weighted by the colour's own chroma: white, greys and
+///   near-neutral colours (a game's slightly warm "white") get almost no boost, so
+///   a tiny tint is not blown up into yellow; clearly coloured pixels get the full one.
+/// * Instead of clamping each channel (which turns e.g. orange into yellow), the
+///   distance from grey is scaled only as far as all channels stay inside 0..1, so
+///   the hue stays exactly the same.
+pub(crate) fn saturate(rgb: [f32; 3], sat: f32) -> [f32; 3] {
+    /// Below this chroma (max - min, 0..1) there is no boost, above `FULL` the full one.
+    const NEUTRAL: f32 = 0.04;
+    const FULL: f32 = 0.25;
+    if (sat - 1.0).abs() <= f32::EPSILON {
+        return rgb;
+    }
+    let max = rgb[0].max(rgb[1]).max(rgb[2]);
+    let min = rgb[0].min(rgb[1]).min(rgb[2]);
+    let mut k = if sat > 1.0 { 1.0 + (sat - 1.0) * smoothstep(NEUTRAL, FULL, max - min) } else { sat };
+    let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    for v in rgb {
+        let d = v - luma;
+        if d > 1e-6 {
+            k = k.min((1.0 - luma) / d);
+        } else if d < -1e-6 {
+            k = k.min(luma / -d);
+        }
+    }
+    let k = k.max(0.0);
+    rgb.map(|v| (luma + (v - luma) * k).clamp(0.0, 1.0))
+}
+
 /// Fraction of the frame hidden by black bars on each side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
 pub struct Crop {
@@ -282,11 +318,7 @@ impl Processor {
                 let k = ((m - bl) / (1.0 - bl)) / m;
                 rgb = rgb.map(|v| v * k);
             }
-            // Saturation around the luma.
-            if (s.saturation - 1.0).abs() > f32::EPSILON {
-                let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-                rgb = rgb.map(|v| (luma + (v - luma) * s.saturation).clamp(0.0, 1.0));
-            }
+            rgb = saturate(rgb, s.saturation);
             if (s.gamma - 1.0).abs() > f32::EPSILON {
                 rgb = rgb.map(|v| v.powf(s.gamma));
             }
@@ -363,6 +395,64 @@ mod tests {
             letterbox: false,
             ambience: 0.0,
             ..Settings::default()
+        }
+    }
+
+    fn chroma(c: Rgb) -> u8 {
+        c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b)
+    }
+
+    fn hue(c: [f32; 3]) -> f32 {
+        let [r, g, b] = c;
+        (3f32.sqrt() * (g - b)).atan2(2.0 * r - g - b)
+    }
+
+    /// Full-screen white at maximum saturation must give white LEDs, not yellow.
+    #[test]
+    fn white_and_greys_stay_neutral_at_max_saturation() {
+        for v in [255u8, 200, 128, 60, 20] {
+            let px = solid(64, 36, [v, v, v]);
+            let f = Frame { width: 64, height: 36, stride: 64 * 4, bgra: &px };
+            let mut p = Processor::new(&Settings { saturation: 3.0, ..neutral() });
+            p.ingest(&f);
+            let out = p.step(1.0);
+            assert!(out.iter().all(|c| c.r == c.g && c.g == c.b), "grey {v}: {:?}", out[0]);
+            assert!(out[0].r.abs_diff(v) <= 1, "grey {v} changed brightness: {:?}", out[0]);
+        }
+    }
+
+    /// A game's slightly warm white (255,248,235) must stay near-white, not turn yellow.
+    #[test]
+    fn warm_off_white_is_not_boosted_to_yellow() {
+        let px = solid(64, 36, [235, 248, 255]); // BGRA
+        let f = Frame { width: 64, height: 36, stride: 64 * 4, bgra: &px };
+        let mut p = Processor::new(&Settings { saturation: 2.0, ..neutral() });
+        p.ingest(&f);
+        let c = p.step(1.0)[0];
+        assert!(chroma(c) <= 22, "off-white became {c:?}");
+    }
+
+    #[test]
+    fn saturated_red_stays_red_and_gets_more_saturated() {
+        let src = [0.8, 0.3, 0.25];
+        let out = saturate(src, 2.0);
+        assert!(out[0] > out[1] && out[1] > out[2]);
+        let (c0, c1) = (src[0] - src[2], out[0] - out[2]);
+        assert!(c1 > c0 * 1.5, "chroma {c0} -> {c1}");
+        assert!((hue(src) - hue(out)).abs() < 1e-3, "hue shifted");
+        // Pure red is already at the limit and stays pure red.
+        assert_eq!(saturate([1.0, 0.0, 0.0], 3.0), [1.0, 0.0, 0.0]);
+    }
+
+    /// Boosting must not push a channel out of range and change the hue (orange -> yellow).
+    #[test]
+    fn saturation_never_shifts_hue() {
+        for src in [[1.0, 0.6, 0.2], [0.2, 0.9, 0.95], [0.5, 0.4, 0.9], [0.95, 0.9, 0.1]] {
+            for sat in [0.5, 1.5, 2.0, 3.0] {
+                let out = saturate(src, sat);
+                assert!(out.iter().all(|v| (0.0..=1.0).contains(v)));
+                assert!((hue(src) - hue(out)).abs() < 1e-3, "{src:?} x{sat} -> {out:?}");
+            }
         }
     }
 

@@ -15,7 +15,9 @@ use std::time::Duration;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification};
-use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
+use windows::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+};
 use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::System::Threading::SetProcessShutdownParameters;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -64,7 +66,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 PBT_APMSUSPEND => {
                     engine.blackout_and_wait(Blackout::Sleep, OFF_TIMEOUT);
                 }
-                PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => engine.blackout(Blackout::Sleep, false),
+                PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
+                    engine.blackout(Blackout::Sleep, false)
+                }
                 PBT_POWERSETTINGCHANGE if lparam.0 != 0 => {
                     // SAFETY: for PBT_POWERSETTINGCHANGE lParam points to a POWERBROADCAST_SETTING.
                     let setting = unsafe { &*(lparam.0 as *const POWERBROADCAST_SETTING) };
@@ -106,9 +110,16 @@ pub fn start(engine: EngineController) {
             // Ask to be notified of shutdown early, before most other applications.
             let _ = SetProcessShutdownParameters(0x3FF, 0);
 
-            let Ok(module) = GetModuleHandleW(None) else { return };
+            let Ok(module) = GetModuleHandleW(None) else {
+                return;
+            };
             let class = w!("OpenGlowPowerWatcher");
-            let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: module.into(), lpszClassName: class, ..Default::default() };
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: module.into(),
+                lpszClassName: class,
+                ..Default::default()
+            };
             RegisterClassW(&wc);
             let Ok(hwnd) = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -128,9 +139,11 @@ pub fn start(engine: EngineController) {
                 return;
             };
 
-            if let Err(e) =
-                RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE)
-            {
+            if let Err(e) = RegisterPowerSettingNotification(
+                HANDLE(hwnd.0),
+                &GUID_CONSOLE_DISPLAY_STATE,
+                DEVICE_NOTIFY_WINDOW_HANDLE,
+            ) {
                 log::warn!("display state notifications unavailable: {e}");
             }
             if let Err(e) = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) {

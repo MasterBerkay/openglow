@@ -3,7 +3,6 @@ Type=Application
 Name=OpenGlow
 GenericName=Ambilight
 Comment=Ambilight for Robobloq / DX Light USB LED strips
-Comment[nl]=Ambilight voor Robobloq / DX Light USB-ledstrips
 Exec=openglow
 Icon=openglow
 Terminal=false

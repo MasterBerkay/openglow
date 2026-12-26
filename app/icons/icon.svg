@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- OpenGlow app icon. Regenerate all sizes with:  npx tauri icon app-icon.svg  (in app/) -->
+  <!-- OpenGlow app icon. The PNG and ICO files in this folder are rendered from it. -->
   <defs>
     <clipPath id="tile"><rect width="1024" height="1024" rx="224"/></clipPath>
     <radialGradient id="shine" cx="0.3" cy="0.22" r="0.75">
