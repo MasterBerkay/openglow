@@ -37,12 +37,13 @@ Get the latest version from the [releases page](https://github.com/MasterBerkay/
 
 | System | File |
 |---|---|
+| Windows 10/11 | `-setup.exe`, installs without admin rights |
 | Arch / CachyOS | `.pkg.tar.zst`, install with `sudo pacman -U` |
 | Ubuntu 24.04 or newer, Debian 13 | `.deb`, install with `sudo apt install ./<file>` |
 | Other Linux distributions with glibc 2.39 or newer | `.AppImage`; also install the [udev rule](#linux) |
 
-There is no Windows download yet. GitHub builds an installer for every pull request, but the current
-version has not been tested on Windows; you can also [build it yourself](#windows).
+The Windows installer is new: the current version has not been confirmed on a real Windows PC yet. It is
+not signed, so Windows may warn about an unknown publisher.
 
 ## Using it
 
