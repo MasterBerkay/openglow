@@ -75,9 +75,9 @@ pub fn init(cx: &mut App) {
         theme.ring = accent;
         theme.background = rgb(BACKGROUND).into();
         theme.border = rgba(LINE).into();
-        // Switches shoot past the end a little and swing back.
-        theme.motion.spring_move = Spring::new(Duration::from_millis(400))
-            .with_damping(0.52)
+        // Switches ease into place with a hint of spring.
+        theme.motion.spring_move = Spring::new(Duration::from_millis(340))
+            .with_damping(0.72)
             .with_epsilon(0.1);
     });
 }
@@ -439,7 +439,7 @@ impl MainView {
         MODES.into_iter().fold(
             Segmented::new("mode", rgb(ACCENT)),
             |modes, (mode, label, icon)| {
-                modes.segment(label, settings.mode == mode, cx, |button| {
+                modes.segment(label, settings.mode == mode, |button| {
                     button.icon(Icon::empty().path(icon)).on_click(cx.listener(
                         move |_, _, _, cx| {
                             Self::change(cx, |s| s.mode = mode);
@@ -468,7 +468,7 @@ impl MainView {
         styles.into_iter().fold(
             Segmented::new("style", rgba(SELECTED)).segment_width(64.),
             |control, (label, tooltip, movie, selected)| {
-                control.segment(label, selected, cx, |button| {
+                control.segment(label, selected, |button| {
                     button.small().tooltip(tooltip).on_click(cx.listener(
                         move |view, _, window, cx| {
                             Self::change(cx, |s| {
@@ -758,7 +758,7 @@ impl MainView {
             .child(SIDES.into_iter().fold(
                 Segmented::new(("side", index), rgba(SELECTED)).segment_width(50.),
                 |sides, (side, label)| {
-                    sides.segment(label, edge.side == side, cx, |button| {
+                    sides.segment(label, edge.side == side, |button| {
                         button.xsmall().on_click(cx.listener(move |_, _, _, cx| {
                             Self::change(cx, |s| {
                                 if let Some(edge) = s.layout.edges.get_mut(index) {

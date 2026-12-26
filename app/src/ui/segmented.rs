@@ -4,7 +4,7 @@ use super::TRACK;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, Styled as _, Window, div, px, relative, rgba,
+    RenderOnce, Rgba, Styled as _, Window, div, px, relative, rgba,
 };
 use gpui_base::{Spring, spring};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -12,9 +12,9 @@ use gpui_component::{ActiveTheme as _, h_flex};
 use std::time::Duration;
 
 /// The highlight sits between two points that follow the selection at their own
-/// pace. While they are apart it is stretched, like a drop of jelly.
-const LEADING: Spring = Spring::new(Duration::from_millis(320)).with_damping(0.62);
-const TRAILING: Spring = Spring::new(Duration::from_millis(460)).with_damping(0.68);
+/// pace, so it stretches a little on the way. They hardly overshoot.
+const LEADING: Spring = Spring::new(Duration::from_millis(340)).with_damping(0.9);
+const TRAILING: Spring = Spring::new(Duration::from_millis(420)).with_damping(0.95);
 
 #[derive(IntoElement)]
 pub struct Segmented {
@@ -47,28 +47,15 @@ impl Segmented {
         mut self,
         label: &'static str,
         selected: bool,
-        cx: &App,
         button: impl FnOnce(Button) -> Button,
     ) -> Self {
         let index = self.segments.len();
         if selected {
             self.selected = Some(index);
         }
-        // The highlight is drawn behind the buttons, so these have no fill themselves.
-        let hover = if selected { 0 } else { TRACK };
-        let variant = ButtonCustomVariant::new(cx)
-            .color(gpui::transparent_black())
-            .hover(rgba(hover).into())
-            .active(rgba(hover).into())
-            .foreground(if selected {
-                cx.theme().foreground
-            } else {
-                cx.theme().muted_foreground
-            });
         self.segments.push(button(
             Button::new((self.id.clone(), label))
                 .label(label)
-                .custom(variant)
                 .toggled(selected)
                 .w_full(),
         ));
@@ -79,15 +66,17 @@ impl Segmented {
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let count = self.segments.len() as f32;
-        let highlight = self.selected.map(|selected| {
+        let edges = self.selected.map(|selected| {
             let mut follow = |name: &'static str, policy| {
                 spring((self.id.clone(), name), selected as f32, policy, window, cx)
             };
-            let (left, right) = highlight_edges(
+            highlight_edges(
                 follow("leading", LEADING),
                 follow("trailing", TRAILING),
                 count,
-            );
+            )
+        });
+        let highlight = edges.map(|(left, right)| {
             div()
                 .absolute()
                 .top_0()
@@ -109,10 +98,46 @@ impl RenderOnce for Segmented {
                 h_flex().relative().w_full().children(highlight).children(
                     self.segments
                         .into_iter()
-                        .map(|button| div().flex_1().min_w_0().child(button)),
+                        .enumerate()
+                        .map(|(index, button)| {
+                            let lit = edges.map_or(0., |edges| coverage(edges, index));
+                            let selected = self.selected == Some(index);
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(button.custom(segment_style(lit, selected, cx)))
+                        }),
                 ),
             )
     }
+}
+
+/// The highlight is drawn behind the buttons, so these have no fill themselves.
+/// Their text lights up as far as the highlight covers them.
+fn segment_style(lit: f32, selected: bool, cx: &App) -> ButtonCustomVariant {
+    let hover = rgba(if selected { 0 } else { TRACK }).into();
+    let (from, to) = (
+        cx.theme().muted_foreground.to_rgb(),
+        cx.theme().foreground.to_rgb(),
+    );
+    let mix = |from: f32, to: f32| from + (to - from) * lit;
+    let text = Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    };
+    ButtonCustomVariant::new(cx)
+        .color(gpui::transparent_black())
+        .hover(hover)
+        .active(hover)
+        .foreground(text.into())
+}
+
+/// How much of a segment is covered by the highlight, 0..1.
+fn coverage((left, right): (f32, f32), index: usize) -> f32 {
+    let start = index as f32;
+    (right.min(start + 1.) - left.max(start)).clamp(0., 1.)
 }
 
 /// Left and right edge of the highlight, in segments. It spans both points and
@@ -135,6 +160,14 @@ mod tests {
     fn the_highlight_stretches_on_the_way() {
         assert_eq!(highlight_edges(1.5, 0.5, 3.), (0.5, 2.5));
         assert_eq!(highlight_edges(0.5, 1.5, 3.), (0.5, 2.5));
+    }
+
+    #[test]
+    fn text_lights_up_as_far_as_it_is_covered() {
+        assert_eq!(coverage((0., 1.), 0), 1.);
+        assert_eq!(coverage((0., 1.), 1), 0.);
+        assert_eq!(coverage((0.5, 1.75), 0), 0.5);
+        assert_eq!(coverage((0.5, 1.75), 1), 0.75);
     }
 
     #[test]
