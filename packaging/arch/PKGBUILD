@@ -7,7 +7,7 @@
 
 pkgname=openglow
 pkgver=0.2.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Open-source ambilight for Robobloq / DX Light USB LED strips"
 arch=('x86_64')
 url="https://github.com/MasterBerkay/openglow"
