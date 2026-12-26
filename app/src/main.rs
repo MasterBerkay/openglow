@@ -4,6 +4,7 @@
 // No console window next to the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod assets;
 mod autostart;
 mod backend;
 #[cfg_attr(windows, path = "instance_windows.rs")]
@@ -39,7 +40,7 @@ fn main() {
     let hidden = std::env::args().any(|arg| arg == autostart::HIDDEN_ARG);
 
     gpui_platform::application()
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(assets::Assets)
         // Closing the window leaves OpenGlow running in the tray.
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
