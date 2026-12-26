@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+gpui-base = "1.1"
 gpui-component = "1.1"
 gpui-kit-assets = "1.1"
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }

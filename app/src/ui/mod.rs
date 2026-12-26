@@ -5,17 +5,19 @@
 
 mod fields;
 mod preview;
+mod segmented;
 
 use crate::backend::{Backend, update_settings};
 use fields::Field;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, ElementId, Entity,
-    Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
     WindowBounds, WindowOptions, div, px, rgb, rgba, size,
 };
-use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _};
+use gpui_base::Spring;
+use gpui_component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_component::input::{InputEvent, InputState, NumberInput, NumberStep};
 use gpui_component::searchable_list::SearchableListItem;
@@ -32,6 +34,7 @@ use openglow_core::config::{ColorOrder, Mode};
 use openglow_core::engine::{Blackout, Status};
 use openglow_core::layout::{Edge, Side};
 use openglow_core::protocol::Rgb;
+use segmented::Segmented;
 use std::time::Duration;
 
 /// How often the preview follows the strip while the window is visible.
@@ -72,6 +75,10 @@ pub fn init(cx: &mut App) {
         theme.ring = accent;
         theme.background = rgb(BACKGROUND).into();
         theme.border = rgba(LINE).into();
+        // Switches shoot past the end a little and swing back.
+        theme.motion.spring_move = Spring::new(Duration::from_millis(400))
+            .with_damping(0.52)
+            .with_epsilon(0.1);
     });
 }
 
@@ -429,13 +436,18 @@ impl MainView {
             (Mode::Static, "Colour", "icons/palette.svg"),
             (Mode::Off, "Off", "icons/power.svg"),
         ];
-        segmented().children(MODES.map(|(mode, label, icon)| {
-            segment(label, label, settings.mode == mode, cx)
-                .when(settings.mode == mode, |button| button.primary())
-                .icon(Icon::empty().path(icon))
-                .flex_1()
-                .on_click(cx.listener(move |_, _, _, cx| Self::change(cx, |s| s.mode = mode)))
-        }))
+        MODES.into_iter().fold(
+            Segmented::new("mode", rgb(ACCENT)),
+            |modes, (mode, label, icon)| {
+                modes.segment(label, settings.mode == mode, cx, |button| {
+                    button.icon(Icon::empty().path(icon)).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            Self::change(cx, |s| s.mode = mode);
+                        },
+                    ))
+                })
+            },
+        )
     }
 
     fn style(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
@@ -453,18 +465,22 @@ impl MainView {
                 settings.smoothing_ms >= 200.,
             ),
         ];
-        segmented().children(styles.map(|(label, tooltip, movie, selected)| {
-            segment(label, label, selected, cx)
-                .small()
-                .tooltip(tooltip)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    Self::change(cx, |s| {
-                        s.smoothing_ms = if movie { 280. } else { 40. };
-                        s.letterbox |= movie;
-                    });
-                    view.sync_slider(Field::Smoothing, window, cx);
-                }))
-        }))
+        styles.into_iter().fold(
+            Segmented::new("style", rgba(SELECTED)).segment_width(64.),
+            |control, (label, tooltip, movie, selected)| {
+                control.segment(label, selected, cx, |button| {
+                    button.small().tooltip(tooltip).on_click(cx.listener(
+                        move |view, _, window, cx| {
+                            Self::change(cx, |s| {
+                                s.smoothing_ms = if movie { 280. } else { 40. };
+                                s.letterbox |= movie;
+                            });
+                            view.sync_slider(Field::Smoothing, window, cx);
+                        },
+                    ))
+                })
+            },
+        )
     }
 
     fn display(&self) -> Div {
@@ -739,22 +755,20 @@ impl MainView {
                     .text_color(cx.theme().muted_foreground)
                     .child(range),
             )
-            .child(segmented().children(SIDES.map(|(side, label)| {
-                segment(
-                    SharedString::from(format!("side-{index}-{label}")),
-                    label,
-                    edge.side == side,
-                    cx,
-                )
-                .xsmall()
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    Self::change(cx, |s| {
-                        if let Some(edge) = s.layout.edges.get_mut(index) {
-                            edge.side = side;
-                        }
-                    });
-                }))
-            })))
+            .child(SIDES.into_iter().fold(
+                Segmented::new(("side", index), rgba(SELECTED)).segment_width(50.),
+                |sides, (side, label)| {
+                    sides.segment(label, edge.side == side, cx, |button| {
+                        button.xsmall().on_click(cx.listener(move |_, _, _, cx| {
+                            Self::change(cx, |s| {
+                                if let Some(edge) = s.layout.edges.get_mut(index) {
+                                    edge.side = side;
+                                }
+                            });
+                        }))
+                    })
+                },
+            ))
             .child(
                 div().w(px(96.)).child(
                     NumberInput::new(count)
@@ -890,34 +904,6 @@ fn with_hint(row: Div, hint: &'static str, cx: &App) -> Div {
             .text_color(cx.theme().muted_foreground)
             .child(hint),
     )
-}
-
-/// The track of a segmented control; fill it with [`segment`]s.
-fn segmented() -> Div {
-    h_flex().gap_1().p_1().rounded_lg().bg(rgba(TRACK))
-}
-
-/// One choice of a segmented control.
-fn segment(id: impl Into<ElementId>, label: &'static str, selected: bool, cx: &App) -> Button {
-    // The component paints a custom colour at 20 % until the button is hovered.
-    let (color, hover, text) = if selected {
-        (gpui::white(), SELECTED, cx.theme().foreground)
-    } else {
-        (
-            gpui::transparent_black(),
-            TRACK,
-            cx.theme().muted_foreground,
-        )
-    };
-    let variant = ButtonCustomVariant::new(cx)
-        .color(color)
-        .hover(rgba(hover).into())
-        .active(rgba(SELECTED).into())
-        .foreground(text);
-    Button::new(id)
-        .label(label)
-        .custom(variant)
-        .toggled(selected)
 }
 
 fn toggle(
