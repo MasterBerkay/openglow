@@ -37,7 +37,8 @@ Quit DX Light first; both apps would fight over the strip.
 
 The window shows what you need every day: **Screen**, **Colour** or **Off**, the brightness, a
 **Game** (instant) or **Movie** (calm) style, and the display to follow. Everything else is under
-**Advanced**: picture tuning, white balance, the power limit, and the LED layout with a test pattern.
+**Advanced**, in four tabs: picture tuning, white balance, the strip's power limit and colour order, and
+the LED layout with a test pattern.
 
 ### Supported hardware
 
