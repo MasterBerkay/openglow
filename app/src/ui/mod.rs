@@ -5,16 +5,18 @@
 
 mod fields;
 mod preview;
+mod reveal;
 mod segmented;
 
 use crate::backend::{Backend, update_settings};
 use fields::Field;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, px, rgb, rgba, size,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Bounds,
+    Context, Div, Entity, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, ease_out_quint,
+    point, px, radians, rgb, rgba, size,
 };
 use gpui_base::Spring;
 use gpui_component::button::{Button, ButtonVariant, ButtonVariants as _};
@@ -34,7 +36,11 @@ use openglow_core::config::{ColorOrder, Mode};
 use openglow_core::engine::{Blackout, Status};
 use openglow_core::layout::{Edge, Side};
 use openglow_core::protocol::Rgb;
+use reveal::{Reveal, fold, openness};
 use segmented::Segmented;
+use std::cell::Cell;
+use std::f32::consts::PI;
+use std::rc::Rc;
 use std::time::Duration;
 
 /// How often the preview follows the strip while the window is visible.
@@ -50,6 +56,27 @@ const TRACK: u32 = 0xffffff12;
 const SELECTED: u32 = 0xffffff33;
 const LABEL_WIDTH: f32 = 150.;
 const MAX_LEDS_PER_SIDE: u16 = 200;
+
+/// Space left above the Advanced card once it has moved to the top.
+const ADVANCED_MARGIN: Pixels = px(16.);
+
+/// The groups of settings under Advanced.
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Picture,
+    WhiteBalance,
+    Strip,
+    Layout,
+}
+
+/// The way the page scrolls while Advanced opens and closes.
+#[derive(Clone, Copy, Default)]
+struct Follow {
+    /// Where the page was, and returns to.
+    from: Pixels,
+    /// Where it was when Advanced started to close.
+    until: Option<Pixels>,
+}
 
 /// The open window, if any.
 struct MainWindow(AnyWindowHandle);
@@ -94,7 +121,7 @@ pub fn show_window(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(600.), px(650.)),
+            size(px(600.), px(670.)),
             cx,
         ))),
         window_min_size: Some(size(px(520.), px(480.))),
@@ -143,6 +170,17 @@ struct MainView {
     monitors: Vec<MonitorInfo>,
     autostart: bool,
     advanced: bool,
+    tab: Tab,
+    /// Side the contents of the tab come in from: 1 is right, -1 is left.
+    tab_direction: f32,
+    scroll: ScrollHandle,
+    /// Where the Advanced card starts on the page.
+    advanced_top: Rc<Cell<Pixels>>,
+    /// Set while the page moves along with the Advanced card. Scrolling by hand
+    /// ends that.
+    follow: Option<Follow>,
+    /// Kept while the notice folds away.
+    last_notice: Option<(String, Hsla)>,
     sliders: Vec<(Field, Entity<SliderState>)>,
     display: ChoiceState<Option<String>>,
     color_order: ChoiceState<ColorOrder>,
@@ -161,6 +199,12 @@ impl MainView {
             status: cx.global::<Backend>().status(),
             autostart: cx.global::<Backend>().autostart.is_enabled(),
             advanced: false,
+            tab: Tab::Picture,
+            tab_direction: 1.,
+            scroll: ScrollHandle::new(),
+            advanced_top: Rc::default(),
+            follow: None,
+            last_notice: None,
             sliders: Vec::new(),
             display: cx.new(|cx| SelectState::new(Vec::new(), None, window, cx)),
             color_order: cx.new(|cx| SelectState::new(Vec::new(), None, window, cx)),
@@ -403,7 +447,7 @@ impl MainView {
     }
 
     /// Why the strip is off or not following the screen, if that is the case.
-    fn notice(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    fn notice(&self, cx: &App) -> Option<(String, Hsla)> {
         let (text, color) = if let Some(error) = &self.status.error {
             (error.clone(), cx.theme().danger)
         } else if !self.status.blackout.is_empty() {
@@ -420,14 +464,7 @@ impl MainView {
         } else {
             return None;
         };
-        Some(
-            div()
-                .text_sm()
-                .text_center()
-                .text_color(color)
-                .child(text)
-                .into_any_element(),
-        )
+        Some((text, color))
     }
 
     fn mode(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
@@ -517,7 +554,7 @@ impl MainView {
         )
     }
 
-    fn advanced_header(&self, cx: &mut Context<Self>) -> Div {
+    fn advanced_header(&self, openness: f32, cx: &mut Context<Self>) -> Div {
         let header = h_flex()
             .id("advanced-row")
             .min_h(px(32.))
@@ -527,11 +564,7 @@ impl MainView {
             .child(div().text_sm().child("Advanced"))
             .child(
                 Button::new("advanced")
-                    .icon(if self.advanced {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
+                    .icon(Icon::new(IconName::ChevronDown).rotate(radians(PI * openness)))
                     .accessibility_label("Advanced")
                     .aria_expanded(self.advanced)
                     .ghost()
@@ -547,7 +580,46 @@ impl MainView {
 
     fn toggle_advanced(&mut self, cx: &mut Context<Self>) {
         self.advanced = !self.advanced;
+        let scrolled = -self.scroll.offset().y;
+        let follow = self.follow.get_or_insert(Follow {
+            // The closed page is short: after scrolling by hand, go to its start.
+            from: if self.advanced { scrolled } else { px(0.) },
+            until: None,
+        });
+        follow.until = None;
         cx.notify();
+    }
+
+    /// Moves the page along with the Advanced card, so that it is in view, and
+    /// returns the height the page needs to stay where it is.
+    fn follow_advanced(&mut self, openness: f32) -> Pixels {
+        let mut scrolled = -self.scroll.offset().y;
+        if let Some(follow) = &mut self.follow {
+            let from = follow.from;
+            let until = if self.advanced {
+                self.advanced_top.get() - ADVANCED_MARGIN
+            } else {
+                *follow
+                    .until
+                    .get_or_insert(from + (scrolled - from) / openness.max(0.01))
+            };
+            let top = from + (until - from) * openness;
+            // The page itself limits this to how far it can scroll.
+            self.scroll.set_offset(point(px(0.), -top));
+            if !self.advanced {
+                scrolled = top;
+                if openness == 0. {
+                    self.follow = None;
+                }
+            }
+        }
+        // Without this the tabs would move away from the pointer when a short
+        // one is opened.
+        if openness > 0. {
+            self.scroll.bounds().size.height + scrolled
+        } else {
+            px(0.)
+        }
     }
 
     fn sync_slider(&self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
@@ -579,84 +651,125 @@ impl MainView {
             )
     }
 
-    fn advanced(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
+    fn advanced(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let rows = match self.tab {
+            Tab::Picture => self.picture(settings, cx),
+            Tab::WhiteBalance => self.white_balance(settings, cx),
+            Tab::Strip => self.strip(settings, cx),
+            Tab::Layout => self.layout(settings, cx),
+        };
+        let direction = self.tab_direction;
+        let contents = v_flex()
+            .children(rows.into_iter().map(divided))
+            .with_animation(
+                ("tab", self.tab as usize),
+                Animation::new(Duration::from_millis(320)).with_easing(ease_out_quint()),
+                move |contents, progress| {
+                    contents
+                        .relative()
+                        .left(px(28. * direction * (1. - progress)))
+                        .opacity(progress)
+                },
+            );
         v_flex()
-            .gap_5()
-            .child(section(
-                "Picture",
-                [
-                    self.slider(Field::Smoothing, settings, cx),
-                    with_hint(
-                        self.slider(Field::Ambience, settings, cx),
-                        "Mixes the average colour of the whole picture into every LED.",
-                        cx,
-                    ),
-                    self.slider(Field::Saturation, settings, cx),
-                    self.slider(Field::Gamma, settings, cx),
-                    self.slider(Field::BlackLevel, settings, cx),
-                    self.slider(Field::Fps, settings, cx),
-                    toggle(
-                        "Ignore black bars",
-                        "letterbox",
-                        settings.letterbox,
-                        cx,
-                        |_, on, cx| Self::change(cx, |s| s.letterbox = on),
-                    ),
-                ],
+            .child(div().px_4().pb_3().child(self.tabs(cx)))
+            .child(Reveal::resizing("tab-contents", contents))
+            .child(divided(self.footer(cx)))
+            .into_any_element()
+    }
+
+    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        const TABS: [(Tab, &str); 4] = [
+            (Tab::Picture, "Picture"),
+            (Tab::WhiteBalance, "White balance"),
+            (Tab::Strip, "Strip"),
+            (Tab::Layout, "LED layout"),
+        ];
+        TABS.into_iter().fold(
+            Segmented::new("tabs", rgba(SELECTED)),
+            |tabs, (tab, label)| {
+                tabs.segment(label, self.tab == tab, |button| {
+                    button.small().on_click(cx.listener(move |view, _, _, cx| {
+                        if view.tab != tab {
+                            let forward = tab as usize > view.tab as usize;
+                            view.tab_direction = if forward { 1. } else { -1. };
+                            view.tab = tab;
+                            cx.notify();
+                        }
+                    }))
+                })
+            },
+        )
+    }
+
+    fn picture(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Div> {
+        vec![
+            self.slider(Field::Smoothing, settings, cx),
+            with_hint(
+                self.slider(Field::Ambience, settings, cx),
+                "Mixes the average colour of the whole picture into every LED.",
                 cx,
-            ))
-            .child(section(
-                "White balance",
-                [
-                    self.slider(Field::Red, settings, cx),
-                    self.slider(Field::Green, settings, cx),
-                    with_hint(
-                        self.slider(Field::Blue, settings, cx),
-                        "Show a white screen. If the strip looks yellow, lower red and green a little.",
-                        cx,
-                    ),
-                ],
+            ),
+            self.slider(Field::Saturation, settings, cx),
+            self.slider(Field::Gamma, settings, cx),
+            self.slider(Field::BlackLevel, settings, cx),
+            self.slider(Field::Fps, settings, cx),
+            toggle(
+                "Ignore black bars",
+                "letterbox",
+                settings.letterbox,
                 cx,
-            ))
-            .child(section(
-                "Strip",
-                [
-                    with_hint(
-                        self.slider(Field::PowerLimit, settings, cx),
-                        "Higher is brighter, but asks more of your USB port. 33 % is a safe value.",
-                        cx,
-                    ),
-                    row("Colour order").justify_between().child(
-                        div().w(px(120.)).child(
-                            Select::new(&self.color_order).accessibility_label("Colour order"),
-                        ),
-                    ),
-                ],
+                |_, on, cx| Self::change(cx, |s| s.letterbox = on),
+            ),
+        ]
+    }
+
+    fn white_balance(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Div> {
+        vec![
+            self.slider(Field::Red, settings, cx),
+            self.slider(Field::Green, settings, cx),
+            with_hint(
+                self.slider(Field::Blue, settings, cx),
+                "Show a white screen. If the strip looks yellow, lower red and green a little.",
                 cx,
-            ))
-            .child(self.layout(settings, cx))
+            ),
+        ]
+    }
+
+    fn strip(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Div> {
+        vec![
+            with_hint(
+                self.slider(Field::PowerLimit, settings, cx),
+                "Higher is brighter, but asks more of your USB port. 33 % is a safe value.",
+                cx,
+            ),
+            row("Colour order").justify_between().child(
+                div()
+                    .w(px(120.))
+                    .child(Select::new(&self.color_order).accessibility_label("Colour order")),
+            ),
+        ]
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .justify_between()
             .child(
-                h_flex()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(stats(&self.status)),
-                    )
-                    .child(
-                        Button::new("reset")
-                            .label("Reset to defaults")
-                            .ghost()
-                            .small()
-                            .on_click(
-                                cx.listener(|view, _, window, cx| view.confirm_reset(window, cx)),
-                            ),
-                    ),
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(stats(&self.status)),
+            )
+            .child(
+                Button::new("reset")
+                    .label("Reset to defaults")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|view, _, window, cx| view.confirm_reset(window, cx))),
             )
     }
 
-    fn layout(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
+    fn layout(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Div> {
         let total = settings.layout.led_count();
         let reported = self
             .status
@@ -729,7 +842,7 @@ impl MainView {
             |_, on, cx| Self::change(cx, |s| s.layout.clockwise = on),
         ));
         rows.push(self.slider(Field::Depth, settings, cx));
-        section("LED layout", rows, cx)
+        rows
     }
 
     fn edge(
@@ -808,25 +921,55 @@ impl MainView {
 }
 
 impl Render for MainView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = Self::settings(cx).clone();
-        let mut main = vec![self.slider(Field::Brightness, &settings, cx)];
-        match settings.mode {
-            Mode::Screen => {
-                main.push(
-                    row("Style")
-                        .justify_between()
-                        .child(self.style(&settings, cx)),
-                );
-                main.push(self.display());
-            }
-            Mode::Static => main.push(
-                row("Colour")
-                    .justify_between()
-                    .child(ColorPicker::new(&self.color).accessibility_label("Colour")),
-            ),
-            Mode::Off => {}
-        }
+        let screen = fold("screen", settings.mode == Mode::Screen, window, cx, |cx| {
+            let style = row("Style")
+                .justify_between()
+                .child(self.style(&settings, cx));
+            v_flex()
+                .child(divided(style))
+                .child(divided(self.display()))
+                .into_any_element()
+        });
+        let color = fold("colour", settings.mode == Mode::Static, window, cx, |_| {
+            let picker = ColorPicker::new(&self.color).accessibility_label("Colour");
+            divided(row("Colour").justify_between().child(picker)).into_any_element()
+        });
+
+        let notice = self.notice(cx);
+        let has_notice = notice.is_some();
+        self.last_notice = notice.or(self.last_notice.take());
+        let notice = fold("notice", has_notice, window, cx, |_| {
+            div()
+                .pt_4()
+                .text_sm()
+                .text_center()
+                .children(
+                    self.last_notice
+                        .clone()
+                        .map(|(text, color)| div().text_color(color).child(text)),
+                )
+                .into_any_element()
+        });
+
+        let openness = openness("advanced-arrow", self.advanced, window, cx);
+        let page_height = self.follow_advanced(openness);
+        let advanced = (openness > 0.)
+            .then(|| Reveal::new("advanced-contents", openness, self.advanced(&settings, cx)));
+        let (scroll, top) = (self.scroll.clone(), self.advanced_top.clone());
+        let advanced = div()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(card) = bounds.first() {
+                    top.set(card.top() - scroll.offset().y - scroll.bounds().top());
+                }
+            })
+            .child(
+                card()
+                    .child(padded(self.advanced_header(openness, cx)))
+                    .children(advanced),
+            );
+
         let page = v_flex()
             .relative()
             .w_full()
@@ -835,58 +978,56 @@ impl Render for MainView {
             .p_5()
             .gap_4()
             .child(self.header(cx))
-            .child(self.preview(&settings))
-            .children(self.notice(cx))
+            .child(v_flex().child(self.preview(&settings)).children(notice))
             .child(self.mode(&settings, cx))
-            .child(card(main))
-            .child(card([self.autostart(cx), self.advanced_header(cx)]))
-            .when(self.advanced, |page| {
-                page.child(self.advanced(&settings, cx))
-            });
+            .child(
+                card()
+                    .child(padded(self.slider(Field::Brightness, &settings, cx)))
+                    .children(screen)
+                    .children(color),
+            )
+            .child(card().child(padded(self.autostart(cx))))
+            .child(advanced);
         div()
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
-                div().id("page").size_full().overflow_y_scroll().child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .child(preview::aura(&settings.layout, &self.status.colors))
-                        .child(page),
-                ),
+                div()
+                    .id("page")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .on_scroll(cx.listener(|view, _, _, _| view.follow = None))
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .min_h(page_height)
+                            .child(preview::aura(&settings.layout, &self.status.colors))
+                            .child(page),
+                    ),
             )
     }
 }
 
-/// Rows on a rounded surface, with a line between them.
-fn card(rows: impl IntoIterator<Item = Div>) -> Div {
+/// A rounded surface for rows.
+fn card() -> Div {
     v_flex()
         .rounded_xl()
         .border_1()
         .border_color(rgba(LINE))
         .bg(rgba(CARD))
-        .children(rows.into_iter().enumerate().map(|(i, row)| {
-            div()
-                .px_4()
-                .py_2()
-                .when(i > 0, |d| d.border_t_1().border_color(rgba(LINE)))
-                .child(row)
-        }))
 }
 
-fn section(title: &'static str, rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
-    v_flex()
-        .gap_2()
-        .child(
-            div()
-                .px_1()
-                .text_sm()
-                .font_semibold()
-                .text_color(cx.theme().muted_foreground)
-                .child(title),
-        )
-        .child(card(rows))
+/// A row in a card.
+fn padded(row: Div) -> Div {
+    div().px_4().py_2().child(row)
+}
+
+/// A row in a card with a line above it.
+fn divided(row: Div) -> Div {
+    padded(row).border_t_1().border_color(rgba(LINE))
 }
 
 fn row(label: &'static str) -> Div {
