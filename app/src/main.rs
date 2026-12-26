@@ -44,7 +44,9 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             ui::init(cx);
-            let config_dir = dirs::config_dir().unwrap_or_default().join("dev.openglow.app");
+            let config_dir = dirs::config_dir()
+                .unwrap_or_default()
+                .join("dev.openglow.app");
             let backend = Backend::start(config_dir);
             power::start(backend.controller());
             cx.set_global(backend);

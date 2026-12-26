@@ -61,7 +61,9 @@ impl Field {
             Field::Fps => (15., 120., 1.),
             Field::PowerLimit => (0.05, 1., 0.01),
             Field::Depth => (0.03, 0.4, 0.01),
-            Field::Brightness | Field::Ambience | Field::Red | Field::Green | Field::Blue => (0., 1., 0.01),
+            Field::Brightness | Field::Ambience | Field::Red | Field::Green | Field::Blue => {
+                (0., 1., 0.01)
+            }
         }
     }
 
@@ -122,9 +124,16 @@ mod tests {
                 let mut settings = Settings::default();
                 field.set(&mut settings, value);
                 let settings = settings.sanitized();
-                assert!((field.get(&settings) - value).abs() < 1e-4, "{field:?} keeps {value}");
+                assert!(
+                    (field.get(&settings) - value).abs() < 1e-4,
+                    "{field:?} keeps {value}"
+                );
                 for other in Field::ALL.into_iter().filter(|other| *other != field) {
-                    assert_eq!(other.get(&settings), other.get(&Settings::default()), "{field:?} changed {other:?}");
+                    assert_eq!(
+                        other.get(&settings),
+                        other.get(&Settings::default()),
+                        "{field:?} changed {other:?}"
+                    );
                 }
             }
         }

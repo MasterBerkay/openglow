@@ -42,7 +42,14 @@ impl Backend {
         let capture = PlatformCapture::default().with_state_dir(config_dir);
         let selector = capture.selector();
         let engine = EngineHandle::spawn(settings.clone(), Box::new(capture));
-        Self { engine, settings, settings_path, selector, autostart, pending_save: None }
+        Self {
+            engine,
+            settings,
+            settings_path,
+            selector,
+            autostart,
+            pending_save: None,
+        }
     }
 
     pub fn settings(&self) -> &Settings {
@@ -109,7 +116,9 @@ fn load(path: &Path) -> Settings {
         .ok()
         .and_then(|json| {
             serde_json::from_str::<Settings>(&json)
-                .inspect_err(|e| log::warn!("ignoring unreadable settings in {}: {e}", path.display()))
+                .inspect_err(|e| {
+                    log::warn!("ignoring unreadable settings in {}: {e}", path.display())
+                })
                 .ok()
         })
         .unwrap_or_default()
@@ -139,7 +148,11 @@ mod tests {
     #[test]
     fn settings_survive_a_round_trip() {
         let path = temp_file("round-trip");
-        let settings = Settings { brightness: 0.4, monitor: Some("DP-1".into()), ..Settings::default() };
+        let settings = Settings {
+            brightness: 0.4,
+            monitor: Some("DP-1".into()),
+            ..Settings::default()
+        };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path), settings);
         assert!(!path.with_extension("json.tmp").exists());

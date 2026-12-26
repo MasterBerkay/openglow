@@ -63,7 +63,7 @@ impl TokenStore {
     }
 }
 
-/// `$XDG_CONFIG_HOME/dev.openglow.app` (the folder Tauri uses for settings.json).
+/// `$XDG_CONFIG_HOME/dev.openglow.app` (the folder that also holds settings.json).
 fn default_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

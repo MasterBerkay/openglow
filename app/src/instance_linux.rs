@@ -25,34 +25,44 @@ impl Instance {
 /// to show its window). Without a session bus the app simply starts.
 pub fn acquire(events: Sender<AppEvent>) -> bool {
     let (tx, rx) = mpsc::channel();
-    let spawned = std::thread::Builder::new().name("openglow-instance".into()).spawn(move || {
-        zbus::block_on(async {
-            match claim(events).await {
-                Ok(Some(_connection)) => {
-                    let _ = tx.send(true);
-                    std::future::pending::<()>().await; // keeps the name and serves calls
+    let spawned = std::thread::Builder::new()
+        .name("openglow-instance".into())
+        .spawn(move || {
+            zbus::block_on(async {
+                match claim(events).await {
+                    Ok(Some(_connection)) => {
+                        let _ = tx.send(true);
+                        std::future::pending::<()>().await; // keeps the name and serves calls
+                    }
+                    Ok(None) => {
+                        let _ = tx.send(false);
+                    }
+                    Err(e) => {
+                        log::warn!("single-instance check unavailable: {e}");
+                        let _ = tx.send(true);
+                    }
                 }
-                Ok(None) => {
-                    let _ = tx.send(false);
-                }
-                Err(e) => {
-                    log::warn!("single-instance check unavailable: {e}");
-                    let _ = tx.send(true);
-                }
-            }
+            });
         });
-    });
     spawned.is_err() || rx.recv().unwrap_or(true)
 }
 
 async fn claim(events: Sender<AppEvent>) -> zbus::Result<Option<zbus::Connection>> {
     let connection = zbus::Connection::session().await?;
-    connection.object_server().at(PATH, Instance(events)).await?;
-    match connection.request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE).await {
+    connection
+        .object_server()
+        .at(PATH, Instance(events))
+        .await?;
+    match connection
+        .request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE)
+        .await
+    {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => Ok(Some(connection)),
         Ok(_) | Err(zbus::Error::NameTaken) => {
             let args = (std::env::args().collect::<Vec<_>>(), String::new());
-            connection.call_method(Some(NAME), PATH, Some(INTERFACE), "ExecuteCallback", &args).await?;
+            connection
+                .call_method(Some(NAME), PATH, Some(INTERFACE), "ExecuteCallback", &args)
+                .await?;
             Ok(None)
         }
         Err(e) => Err(e),

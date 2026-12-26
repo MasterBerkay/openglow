@@ -10,9 +10,10 @@ use crate::backend::{Backend, update_settings};
 use fields::Field;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, rgb, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, px, rgb, size,
 };
 use gpui_component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _};
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -22,8 +23,8 @@ use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_component::switch::Switch;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, IconName, IndexPath, Root, Selectable as _, Sizable as _, StyledExt as _, Theme, ThemeMode,
-    WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, IndexPath, Root, Selectable as _, Sizable as _,
+    StyledExt as _, Theme, ThemeMode, WindowExt as _, h_flex, v_flex,
 };
 use openglow_capture::MonitorInfo;
 use openglow_core::Settings;
@@ -69,14 +70,23 @@ pub fn init(cx: &mut App) {
 /// Brings the window to the front, opening it if needed.
 pub fn show_window(cx: &mut App) {
     if let Some(handle) = cx.try_global::<MainWindow>().map(|w| w.0)
-        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
     {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(620.), px(680.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(620.), px(680.)),
+            cx,
+        ))),
         window_min_size: Some(size(px(520.), px(480.))),
-        titlebar: Some(TitlebarOptions { title: Some("OpenGlow".into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions {
+            title: Some("OpenGlow".into()),
+            ..Default::default()
+        }),
         app_id: Some("openglow".into()),
         ..Default::default()
     };
@@ -169,7 +179,11 @@ impl MainView {
             .map(|field| {
                 let (min, max, step) = field.range();
                 let state = cx.new(|_| {
-                    SliderState::new().min(min).max(max).step(step).default_value(field.get(&settings).clamp(min, max))
+                    SliderState::new()
+                        .min(min)
+                        .max(max)
+                        .step(step)
+                        .default_value(field.get(&settings).clamp(min, max))
                 });
                 subscriptions.push(cx.subscribe(&state, move |_, _, event: &SliderEvent, cx| {
                     if let SliderEvent::Change(SliderValue::Single(value)) = event {
@@ -181,30 +195,44 @@ impl MainView {
             })
             .collect();
 
-        self.display = select(display_choices(&self.monitors, settings.monitor.as_deref()), &settings.monitor, window, cx);
-        subscriptions.push(cx.subscribe(&self.display, |_, _, event: &SelectEvent<Vec<Choice<Option<String>>>>, cx| {
-            if let SelectEvent::Confirm(Some(monitor)) = event {
-                let monitor = monitor.clone();
-                Self::change(cx, |s| s.monitor = monitor);
-            }
-        }));
+        self.display = select(
+            display_choices(&self.monitors, settings.monitor.as_deref()),
+            &settings.monitor,
+            window,
+            cx,
+        );
+        subscriptions.push(cx.subscribe(
+            &self.display,
+            |_, _, event: &SelectEvent<Vec<Choice<Option<String>>>>, cx| {
+                if let SelectEvent::Confirm(Some(monitor)) = event {
+                    let monitor = monitor.clone();
+                    Self::change(cx, |s| s.monitor = monitor);
+                }
+            },
+        ));
 
         self.color_order = select(color_order_choices(), &settings.color_order, window, cx);
-        subscriptions.push(cx.subscribe(&self.color_order, |_, _, event: &SelectEvent<Vec<Choice<ColorOrder>>>, cx| {
-            if let SelectEvent::Confirm(Some(order)) = event {
-                let order = *order;
-                Self::change(cx, |s| s.color_order = order);
-            }
-        }));
+        subscriptions.push(cx.subscribe(
+            &self.color_order,
+            |_, _, event: &SelectEvent<Vec<Choice<ColorOrder>>>, cx| {
+                if let SelectEvent::Confirm(Some(order)) = event {
+                    let order = *order;
+                    Self::change(cx, |s| s.color_order = order);
+                }
+            },
+        ));
 
-        self.color =
-            cx.new(|cx| ColorPickerState::new(window, cx).default_value(preview::to_rgba(settings.static_color)));
-        subscriptions.push(cx.subscribe(&self.color, |_, _, event: &ColorPickerEvent, cx| {
-            if let ColorPickerEvent::Change(Some(color)) = event {
-                let color = from_rgba(color.to_rgb());
-                Self::change(cx, |s| s.static_color = color);
-            }
-        }));
+        self.color = cx.new(|cx| {
+            ColorPickerState::new(window, cx).default_value(preview::to_rgba(settings.static_color))
+        });
+        subscriptions.push(
+            cx.subscribe(&self.color, |_, _, event: &ColorPickerEvent, cx| {
+                if let ColorPickerEvent::Change(Some(color)) = event {
+                    let color = from_rgba(color.to_rgb());
+                    Self::change(cx, |s| s.static_color = color);
+                }
+            }),
+        );
 
         self._subscriptions = subscriptions;
         self.build_counts(window, cx);
@@ -214,7 +242,13 @@ impl MainView {
     fn build_counts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.count_subscriptions.clear();
         self.counts.clear();
-        for (index, edge) in Self::settings(cx).layout.edges.clone().into_iter().enumerate() {
+        for (index, edge) in Self::settings(cx)
+            .layout
+            .edges
+            .clone()
+            .into_iter()
+            .enumerate()
+        {
             let state = cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(edge.count.to_string())
@@ -237,8 +271,12 @@ impl MainView {
                     }
                     // Leave no half-typed value behind.
                     InputEvent::Blur => {
-                        if let Some(count) = Self::settings(cx).layout.edges.get(index).map(|e| e.count) {
-                            state.update(cx, |state, cx| state.set_value(count.to_string(), window, cx));
+                        if let Some(count) =
+                            Self::settings(cx).layout.edges.get(index).map(|e| e.count)
+                        {
+                            state.update(cx, |state, cx| {
+                                state.set_value(count.to_string(), window, cx)
+                            });
                         }
                     }
                     _ => {}
@@ -248,7 +286,12 @@ impl MainView {
         }
     }
 
-    fn change_edges(&mut self, change: impl FnOnce(&mut Vec<Edge>), window: &mut Window, cx: &mut Context<Self>) {
+    fn change_edges(
+        &mut self,
+        change: impl FnOnce(&mut Vec<Edge>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         Self::change(cx, |s| change(&mut s.layout.edges));
         self.build_counts(window, cx);
     }
@@ -304,7 +347,10 @@ impl MainView {
 
     fn header(&self, cx: &Context<Self>) -> impl IntoElement {
         let (color, text) = match (&self.status.connected, &self.status.device) {
-            (true, Some(device)) => (cx.theme().success, format!("Connected · {} LEDs", device.led_count)),
+            (true, Some(device)) => (
+                cx.theme().success,
+                format!("Connected · {} LEDs", device.led_count),
+            ),
             (true, None) => (cx.theme().success, "Connected".to_string()),
             (false, _) => (cx.theme().muted_foreground, "No strip found".to_string()),
         };
@@ -336,7 +382,11 @@ impl MainView {
             .rounded_xl()
             .overflow_hidden()
             .bg(rgb(0x050608))
-            .child(preview::preview(&settings.layout, self.status.colors.clone(), aspect))
+            .child(preview::preview(
+                &settings.layout,
+                self.status.colors.clone(),
+                aspect,
+            ))
     }
 
     /// Why the strip is off or not following the screen, if that is the case.
@@ -344,16 +394,35 @@ impl MainView {
         let (text, color) = if let Some(error) = &self.status.error {
             (error.clone(), cx.theme().danger)
         } else if !self.status.blackout.is_empty() {
-            let reasons: Vec<_> = self.status.blackout.iter().map(|b| blackout_reason(*b)).collect();
-            (format!("LEDs off: {}", reasons.join(", ")), cx.theme().muted_foreground)
+            let reasons: Vec<_> = self
+                .status
+                .blackout
+                .iter()
+                .map(|b| blackout_reason(*b))
+                .collect();
+            (
+                format!("LEDs off: {}", reasons.join(", ")),
+                cx.theme().muted_foreground,
+            )
         } else {
             return None;
         };
-        Some(div().text_sm().text_center().text_color(color).child(text).into_any_element())
+        Some(
+            div()
+                .text_sm()
+                .text_center()
+                .text_color(color)
+                .child(text)
+                .into_any_element(),
+        )
     }
 
     fn mode(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
-        const MODES: [(Mode, &str); 3] = [(Mode::Screen, "Screen"), (Mode::Static, "Colour"), (Mode::Off, "Off")];
+        const MODES: [(Mode, &str); 3] = [
+            (Mode::Screen, "Screen"),
+            (Mode::Static, "Colour"),
+            (Mode::Off, "Off"),
+        ];
         h_flex().justify_center().child(
             ButtonGroup::new("mode")
                 .outline()
@@ -369,8 +438,13 @@ impl MainView {
     fn style(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
         ButtonGroup::new("style")
             .outline()
-            .child(option("game", "Game", settings.smoothing_ms <= 80.).tooltip("Instant, low latency"))
-            .child(option("movie", "Movie", settings.smoothing_ms >= 200.).tooltip("Calm and smooth"))
+            .child(
+                option("game", "Game", settings.smoothing_ms <= 80.)
+                    .tooltip("Instant, low latency"),
+            )
+            .child(
+                option("movie", "Movie", settings.smoothing_ms >= 200.).tooltip("Calm and smooth"),
+            )
             .on_click(cx.listener(|view, selected: &Vec<usize>, window, cx| {
                 let movie = selected.first() == Some(&1);
                 Self::change(cx, |s| {
@@ -389,9 +463,17 @@ impl MainView {
     }
 
     fn slider(&self, field: Field, settings: &Settings, cx: &Context<Self>) -> Div {
-        let state = self.sliders.iter().find(|(f, _)| *f == field).map(|(_, state)| state);
+        let state = self
+            .sliders
+            .iter()
+            .find(|(f, _)| *f == field)
+            .map(|(_, state)| state);
         row(field.label())
-            .children(state.map(|state| div().flex_1().child(Slider::new(state).accessibility_label(field.label()))))
+            .children(state.map(|state| {
+                div()
+                    .flex_1()
+                    .child(Slider::new(state).accessibility_label(field.label()))
+            }))
             .child(
                 div()
                     .w(px(56.))
@@ -451,9 +533,17 @@ impl MainView {
 
     fn layout(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
         let total = settings.layout.led_count();
-        let reported = self.status.device.as_ref().map(|d| d.led_count as usize).filter(|n| *n > 0 && *n != total);
+        let reported = self
+            .status
+            .device
+            .as_ref()
+            .map(|d| d.led_count as usize)
+            .filter(|n| *n > 0 && *n != total);
         let (summary, color) = match reported {
-            Some(reported) => (format!("{total} LEDs, but the strip reports {reported}"), cx.theme().warning),
+            Some(reported) => (
+                format!("{total} LEDs, but the strip reports {reported}"),
+                cx.theme().warning,
+            ),
             None => (format!("{total} LEDs"), cx.theme().muted_foreground),
         };
         let mut first = 1;
@@ -470,16 +560,32 @@ impl MainView {
             })
             .collect();
         section("LED layout", cx)
-            .child(hint("Sides in the order the strip runs, starting at LED 1.", cx))
+            .child(hint(
+                "Sides in the order the strip runs, starting at LED 1.",
+                cx,
+            ))
             .children(edges)
             .child(
                 h_flex()
                     .gap_2()
-                    .child(Button::new("add-edge").label("Add side").outline().small().on_click(cx.listener(
-                        |view, _, window, cx| {
-                            view.change_edges(|edges| edges.push(Edge { side: Side::Bottom, count: 10 }), window, cx);
-                        },
-                    )))
+                    .child(
+                        Button::new("add-edge")
+                            .label("Add side")
+                            .outline()
+                            .small()
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.change_edges(
+                                    |edges| {
+                                        edges.push(Edge {
+                                            side: Side::Bottom,
+                                            count: 10,
+                                        })
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
                     .child(
                         Button::new("test-pattern")
                             .label("Test pattern")
@@ -491,9 +597,13 @@ impl MainView {
                     .child(div().flex_1())
                     .child(div().text_sm().text_color(color).child(summary)),
             )
-            .child(toggle("Clockwise, seen from your seat", "clockwise", settings.layout.clockwise, cx, |_, on, cx| {
-                Self::change(cx, |s| s.layout.clockwise = on)
-            }))
+            .child(toggle(
+                "Clockwise, seen from your seat",
+                "clockwise",
+                settings.layout.clockwise,
+                cx,
+                |_, on, cx| Self::change(cx, |s| s.layout.clockwise = on),
+            ))
             .child(self.slider(Field::Depth, settings, cx))
     }
 
@@ -505,11 +615,21 @@ impl MainView {
         count: &Entity<InputState>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        const SIDES: [(Side, &str); 4] =
-            [(Side::Left, "Left"), (Side::Top, "Top"), (Side::Right, "Right"), (Side::Bottom, "Bottom")];
+        const SIDES: [(Side, &str); 4] = [
+            (Side::Left, "Left"),
+            (Side::Top, "Top"),
+            (Side::Right, "Right"),
+            (Side::Bottom, "Bottom"),
+        ];
         h_flex()
             .gap_2()
-            .child(div().w(px(56.)).text_sm().text_color(cx.theme().muted_foreground).child(range))
+            .child(
+                div()
+                    .w(px(56.))
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(range),
+            )
             .child(
                 ButtonGroup::new(("side", index))
                     .outline()
@@ -525,7 +645,13 @@ impl MainView {
                         }
                     })),
             )
-            .child(div().w(px(110.)).child(NumberInput::new(count).small().accessibility_label("Number of LEDs")))
+            .child(
+                div().w(px(110.)).child(
+                    NumberInput::new(count)
+                        .small()
+                        .accessibility_label("Number of LEDs"),
+                ),
+            )
             .child(div().flex_1())
             .child(
                 Button::new(("up", index))
@@ -539,8 +665,12 @@ impl MainView {
                     })),
             )
             .child(
-                Button::new(("remove", index)).icon(IconName::Close).tooltip("Remove").ghost().small().on_click(
-                    cx.listener(move |view, _, window, cx| {
+                Button::new(("remove", index))
+                    .icon(IconName::Close)
+                    .tooltip("Remove")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         view.change_edges(
                             |edges| {
                                 edges.remove(index);
@@ -548,8 +678,7 @@ impl MainView {
                             window,
                             cx,
                         );
-                    }),
-                ),
+                    })),
             )
     }
 }
@@ -557,69 +686,105 @@ impl MainView {
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = Self::settings(cx).clone();
-        div().size_full().bg(cx.theme().background).text_color(cx.theme().foreground).child(
-            div().id("page").size_full().overflow_y_scroll().child(
-                v_flex()
-                    .w_full()
-                    .max_w(px(760.))
-                    .mx_auto()
-                    .p_6()
-                    .gap_5()
-                    .child(self.header(cx))
-                    .child(self.preview(&settings))
-                    .children(self.notice(cx))
-                    .child(self.mode(&settings, cx))
-                    .child(self.slider(Field::Brightness, &settings, cx))
-                    .when(settings.mode == Mode::Static, |page| {
-                        page.child(row("Colour").child(ColorPicker::new(&self.color).accessibility_label("Colour")))
-                    })
-                    .when(settings.mode == Mode::Screen, |page| {
-                        page.child(row("Style").child(self.style(&settings, cx))).child(
-                            row("Display")
-                                .child(div().flex_1().child(Select::new(&self.display).accessibility_label("Display")))
-                                .when(cfg!(target_os = "linux"), |row| {
-                                    row.child(
-                                        Button::new("reselect")
-                                            .label("Choose again")
-                                            .tooltip("Show the system's screen picker again")
-                                            .ghost()
-                                            .on_click(|_, _, cx| cx.global::<Backend>().reselect_screen()),
-                                    )
-                                }),
+        div()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                div().id("page").size_full().overflow_y_scroll().child(
+                    v_flex()
+                        .w_full()
+                        .max_w(px(760.))
+                        .mx_auto()
+                        .p_6()
+                        .gap_5()
+                        .child(self.header(cx))
+                        .child(self.preview(&settings))
+                        .children(self.notice(cx))
+                        .child(self.mode(&settings, cx))
+                        .child(self.slider(Field::Brightness, &settings, cx))
+                        .when(settings.mode == Mode::Static, |page| {
+                            page.child(
+                                row("Colour").child(
+                                    ColorPicker::new(&self.color).accessibility_label("Colour"),
+                                ),
+                            )
+                        })
+                        .when(settings.mode == Mode::Screen, |page| {
+                            page.child(row("Style").child(self.style(&settings, cx)))
+                                .child(
+                                    row("Display")
+                                        .child(
+                                            div().flex_1().child(
+                                                Select::new(&self.display)
+                                                    .accessibility_label("Display"),
+                                            ),
+                                        )
+                                        .when(cfg!(target_os = "linux"), |row| {
+                                            row.child(
+                                                Button::new("reselect")
+                                                    .label("Choose again")
+                                                    .tooltip(
+                                                        "Show the system's screen picker again",
+                                                    )
+                                                    .ghost()
+                                                    .on_click(|_, _, cx| {
+                                                        cx.global::<Backend>().reselect_screen()
+                                                    }),
+                                            )
+                                        }),
+                                )
+                        })
+                        .child(toggle(
+                            "Start at login",
+                            "autostart",
+                            self.autostart,
+                            cx,
+                            |view, on, cx| {
+                                let autostart = &cx.global::<Backend>().autostart;
+                                autostart.set_enabled(on);
+                                view.autostart = autostart.is_enabled();
+                                cx.notify();
+                            },
+                        ))
+                        .child(
+                            h_flex().child(
+                                Button::new("advanced")
+                                    .label("Advanced")
+                                    .icon(if self.advanced {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .aria_expanded(self.advanced)
+                                    .ghost()
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.advanced = !view.advanced;
+                                        cx.notify();
+                                    })),
+                            ),
                         )
-                    })
-                    .child(toggle("Start at login", "autostart", self.autostart, cx, |view, on, cx| {
-                        let autostart = &cx.global::<Backend>().autostart;
-                        autostart.set_enabled(on);
-                        view.autostart = autostart.is_enabled();
-                        cx.notify();
-                    }))
-                    .child(
-                        h_flex().child(
-                            Button::new("advanced")
-                                .label("Advanced")
-                                .icon(if self.advanced { IconName::ChevronDown } else { IconName::ChevronRight })
-                                .aria_expanded(self.advanced)
-                                .ghost()
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.advanced = !view.advanced;
-                                    cx.notify();
-                                })),
-                        ),
-                    )
-                    .when(self.advanced, |page| page.child(self.advanced(&settings, cx))),
-            ),
-        )
+                        .when(self.advanced, |page| {
+                            page.child(self.advanced(&settings, cx))
+                        }),
+                ),
+            )
     }
 }
 
 fn row(label: &'static str) -> Div {
-    h_flex().gap_4().min_h(px(32.)).child(div().w(px(LABEL_WIDTH)).flex_none().text_sm().child(label))
+    h_flex()
+        .gap_4()
+        .min_h(px(32.))
+        .child(div().w(px(LABEL_WIDTH)).flex_none().text_sm().child(label))
 }
 
 /// One choice of a button group.
 fn option(id: &'static str, label: &'static str, selected: bool) -> Button {
-    Button::new(id).label(label).selected(selected).when(selected, |button| button.primary())
+    Button::new(id)
+        .label(label)
+        .selected(selected)
+        .when(selected, |button| button.primary())
 }
 
 fn section(title: &'static str, cx: &App) -> Div {
@@ -632,7 +797,10 @@ fn section(title: &'static str, cx: &App) -> Div {
 }
 
 fn hint(text: &'static str, cx: &App) -> Div {
-    div().text_xs().text_color(cx.theme().muted_foreground).child(text)
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
 }
 
 fn toggle(
@@ -642,12 +810,16 @@ fn toggle(
     cx: &mut Context<MainView>,
     change: impl Fn(&mut MainView, bool, &mut Context<MainView>) + 'static,
 ) -> Div {
-    h_flex().min_h(px(32.)).justify_between().child(div().text_sm().child(label)).child(
-        Switch::new(id)
-            .checked(on)
-            .accessibility_label(label)
-            .on_change(cx.listener(move |view, on: &bool, _, cx| change(view, *on, cx))),
-    )
+    h_flex()
+        .min_h(px(32.))
+        .justify_between()
+        .child(div().text_sm().child(label))
+        .child(
+            Switch::new(id)
+                .checked(on)
+                .accessibility_label(label)
+                .on_change(cx.listener(move |view, on: &bool, _, cx| change(view, *on, cx))),
+        )
 }
 
 fn select<T: Clone + PartialEq + 'static>(
@@ -656,13 +828,19 @@ fn select<T: Clone + PartialEq + 'static>(
     window: &mut Window,
     cx: &mut Context<MainView>,
 ) -> ChoiceState<T> {
-    let selected = choices.iter().position(|c| c.value == *current).map(|row| IndexPath::default().row(row));
+    let selected = choices
+        .iter()
+        .position(|c| c.value == *current)
+        .map(|row| IndexPath::default().row(row));
     cx.new(|cx| SelectState::new(choices, selected, window, cx))
 }
 
 /// The primary display, every connected one, and the saved one if it is gone.
 fn display_choices(monitors: &[MonitorInfo], saved: Option<&str>) -> Vec<Choice<Option<String>>> {
-    let mut choices = vec![Choice { title: "Primary display".into(), value: None }];
+    let mut choices = vec![Choice {
+        title: "Primary display".into(),
+        value: None,
+    }];
     choices.extend(monitors.iter().map(|m| Choice {
         title: format!("{} · {}×{}", display_name(&m.name), m.width, m.height).into(),
         value: Some(m.name.clone()),
@@ -690,12 +868,18 @@ fn color_order_choices() -> Vec<Choice<ColorOrder>> {
         ("BRG", ColorOrder::Brg),
         ("BGR", ColorOrder::Bgr),
     ]
-    .map(|(title, value)| Choice { title: title.into(), value })
+    .map(|(title, value)| Choice {
+        title: title.into(),
+        value,
+    })
     .into()
 }
 
 fn parse_count(text: &str) -> Option<u16> {
-    text.trim().parse().ok().filter(|count| (1..=MAX_LEDS_PER_SIDE).contains(count))
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|count| (1..=MAX_LEDS_PER_SIDE).contains(count))
 }
 
 fn from_rgba(color: gpui::Rgba) -> Rgb {
@@ -733,7 +917,13 @@ mod tests {
     use super::*;
 
     fn monitor(name: &str) -> MonitorInfo {
-        MonitorInfo { name: name.into(), width: 2560, height: 1440, primary: true, hdr: false }
+        MonitorInfo {
+            name: name.into(),
+            width: 2560,
+            height: 1440,
+            primary: true,
+            hdr: false,
+        }
     }
 
     #[test]
@@ -747,7 +937,10 @@ mod tests {
 
     #[test]
     fn windows_display_names_are_shortened() {
-        assert_eq!(display_choices(&[monitor(r"\\.\DISPLAY1")], None)[1].title, "DISPLAY1 · 2560×1440");
+        assert_eq!(
+            display_choices(&[monitor(r"\\.\DISPLAY1")], None)[1].title,
+            "DISPLAY1 · 2560×1440"
+        );
     }
 
     #[test]
@@ -760,7 +953,11 @@ mod tests {
 
     #[test]
     fn colours_survive_the_colour_picker() {
-        for color in [Rgb::new(255, 140, 60), Rgb::new(0, 0, 0), Rgb::new(1, 254, 127)] {
+        for color in [
+            Rgb::new(255, 140, 60),
+            Rgb::new(0, 0, 0),
+            Rgb::new(1, 254, 127),
+        ] {
             let hsla: gpui::Hsla = preview::to_rgba(color).into();
             assert_eq!(from_rgba(hsla.to_rgb()), color);
         }

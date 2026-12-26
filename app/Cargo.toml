@@ -44,3 +44,37 @@ embed-resource = "3"
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
+
+# Debian package: cargo deb -p openglow
+[package.metadata.deb]
+maintainer = "MasterBerkay <MasterBerkay@users.noreply.github.com>"
+copyright = "OpenGlow contributors"
+license-file = ["../LICENSE", "0"]
+section = "utils"
+extended-description = """
+Syncs Robobloq / DX Light USB LED strips behind your monitor with the colours on
+screen. LEDs turn off on lock, sleep and shutdown."""
+depends = "libpipewire-0.3-0t64 | libpipewire-0.3-0, libudev1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, libwayland-client0, xdg-desktop-portal"
+maintainer-scripts = "../packaging/debian"
+assets = [
+    ["target/release/openglow", "usr/bin/", "755"],
+    ["../packaging/linux/openglow.desktop", "usr/share/applications/", "644"],
+    ["../packaging/linux/70-openglow.rules", "usr/lib/udev/rules.d/", "644"],
+    ["icons/32x32.png", "usr/share/icons/hicolor/32x32/apps/openglow.png", "644"],
+    ["icons/64x64.png", "usr/share/icons/hicolor/64x64/apps/openglow.png", "644"],
+    ["icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/openglow.png", "644"],
+    ["icons/128x128@2x.png", "usr/share/icons/hicolor/256x256/apps/openglow.png", "644"],
+    ["icons/icon.png", "usr/share/icons/hicolor/512x512/apps/openglow.png", "644"],
+]
+
+# Windows installer: cargo packager --release -p openglow -f nsis
+[package.metadata.packager]
+product-name = "OpenGlow"
+identifier = "dev.openglow.app"
+category = "Utility"
+before-packaging-command = "cargo build --release -p openglow"
+icons = ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+license-file = "../LICENSE"
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"

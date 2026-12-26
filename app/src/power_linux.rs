@@ -23,17 +23,20 @@ const OFF_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// Starts the watcher thread. Call once.
 pub fn start(engine: EngineController) {
-    let spawned = std::thread::Builder::new().name("openglow-power".into()).spawn(move || {
-        zbus::block_on(async {
-            let (logind, screensaver) = futures_util::join!(watch_logind(&engine), watch_screensaver(&engine));
-            if let Err(e) = logind {
-                log::warn!("sleep/shutdown/lock notifications unavailable: {e}");
-            }
-            if let Err(e) = screensaver {
-                log::warn!("screensaver notifications unavailable: {e}");
-            }
+    let spawned = std::thread::Builder::new()
+        .name("openglow-power".into())
+        .spawn(move || {
+            zbus::block_on(async {
+                let (logind, screensaver) =
+                    futures_util::join!(watch_logind(&engine), watch_screensaver(&engine));
+                if let Err(e) = logind {
+                    log::warn!("sleep/shutdown/lock notifications unavailable: {e}");
+                }
+                if let Err(e) = screensaver {
+                    log::warn!("screensaver notifications unavailable: {e}");
+                }
+            });
         });
-    });
     if let Err(e) = spawned {
         log::error!("could not start the power watcher: {e}");
     }
@@ -47,7 +50,12 @@ enum Event {
 }
 
 async fn take_inhibitor(manager: &Proxy<'_>) -> Option<zbus::OwnedFd> {
-    let args = ("sleep:shutdown", "OpenGlow", "Turning the LED strip off", "delay");
+    let args = (
+        "sleep:shutdown",
+        "OpenGlow",
+        "Turning the LED strip off",
+        "delay",
+    );
     match manager.call::<_, _, zbus::OwnedFd>("Inhibit", &args).await {
         Ok(fd) => Some(fd),
         Err(e) => {
@@ -59,31 +67,58 @@ async fn take_inhibitor(manager: &Proxy<'_>) -> Option<zbus::OwnedFd> {
 
 /// Our logind session (the graphical one when we were started outside of it).
 async fn session_proxy(conn: &Connection, manager: &Proxy<'_>) -> Option<Proxy<'static>> {
-    let path = match manager.call::<_, _, zbus::OwnedObjectPath>("GetSession", &("auto",)).await {
+    let path = match manager
+        .call::<_, _, zbus::OwnedObjectPath>("GetSession", &("auto",))
+        .await
+    {
         Ok(p) => p,
         Err(e) => {
             log::warn!("no logind session, lock detection off: {e}");
             return None;
         }
     };
-    Proxy::new_owned(conn.clone(), "org.freedesktop.login1", path, "org.freedesktop.login1.Session").await.ok()
+    Proxy::new_owned(
+        conn.clone(),
+        "org.freedesktop.login1",
+        path,
+        "org.freedesktop.login1.Session",
+    )
+    .await
+    .ok()
 }
 
 async fn watch_logind(engine: &EngineController) -> zbus::Result<()> {
     let conn = Connection::system().await?;
-    let manager =
-        Proxy::new(&conn, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager").await?;
+    let manager = Proxy::new(
+        &conn,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+    )
+    .await?;
     let sleep = manager.receive_signal("PrepareForSleep").await?;
     let shutdown = manager.receive_signal("PrepareForShutdown").await?;
     let mut inhibitor = take_inhibitor(&manager).await;
 
     let mut events = SelectAll::new();
-    events.push(sleep.filter_map(async |msg| msg.body().deserialize().ok().map(Event::Sleep)).boxed_local());
-    events.push(shutdown.filter_map(async |msg| msg.body().deserialize().ok().map(Event::Shutdown)).boxed_local());
+    events.push(
+        sleep
+            .filter_map(async |msg| msg.body().deserialize().ok().map(Event::Sleep))
+            .boxed_local(),
+    );
+    events.push(
+        shutdown
+            .filter_map(async |msg| msg.body().deserialize().ok().map(Event::Shutdown))
+            .boxed_local(),
+    );
     let session = session_proxy(&conn, &manager).await;
     if let Some(session) = &session {
         let locked = session.receive_property_changed::<bool>("LockedHint").await;
-        events.push(locked.filter_map(async |change| change.get().await.ok().map(Event::Locked)).boxed_local());
+        events.push(
+            locked
+                .filter_map(async |change| change.get().await.ok().map(Event::Locked))
+                .boxed_local(),
+        );
     }
 
     while let Some(event) = events.next().await {
@@ -114,9 +149,13 @@ async fn watch_logind(engine: &EngineController) -> zbus::Result<()> {
 
 async fn watch_screensaver(engine: &EngineController) -> zbus::Result<()> {
     let conn = Connection::session().await?;
-    let proxy =
-        Proxy::new(&conn, "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver")
-            .await?;
+    let proxy = Proxy::new(
+        &conn,
+        "org.freedesktop.ScreenSaver",
+        "/org/freedesktop/ScreenSaver",
+        "org.freedesktop.ScreenSaver",
+    )
+    .await?;
     let mut changes = proxy.receive_signal("ActiveChanged").await?;
     if let Ok(active) = proxy.call::<_, _, bool>("GetActive", &()).await {
         engine.blackout(Blackout::Screensaver, active);

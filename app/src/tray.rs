@@ -17,11 +17,20 @@ pub fn create(events: Sender<AppEvent>) -> Result<TrayIcon, Box<dyn std::error::
 
     let tx = events.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-        let event = if event.id == QUIT { AppEvent::Quit } else { AppEvent::Show };
+        let event = if event.id == QUIT {
+            AppEvent::Quit
+        } else {
+            AppEvent::Show
+        };
         let _ = tx.try_send(event);
     })));
     TrayIconEvent::set_event_handler(Some(move |event| {
-        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
             let _ = events.try_send(AppEvent::Show);
         }
     }));
