@@ -2,8 +2,8 @@
 #
 #   cd packaging/arch && makepkg -si
 #
-# The repository is private, so instead of downloading a tarball the package is
-# built from the working tree two folders up (whatever is checked out there).
+# Instead of downloading a tarball, the package is built from the working tree
+# two folders up (whatever is checked out there).
 
 pkgname=openglow
 pkgver=0.2.0

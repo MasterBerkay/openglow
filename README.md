@@ -31,6 +31,19 @@ Written entirely in Rust, with a [GPUI](https://gpui.rs) interface.
 * **Stays out of the way.** OpenGlow starts at login in the system tray. Closing the window keeps the
   strip in sync.
 
+## Download
+
+Get the latest version from the [releases page](https://github.com/MasterBerkay/openglow/releases/latest):
+
+| System | File |
+|---|---|
+| Arch / CachyOS | `.pkg.tar.zst`, install with `sudo pacman -U` |
+| Ubuntu 24.04 or newer, Debian 13 | `.deb`, install with `sudo apt install ./<file>` |
+| Other Linux distributions with glibc 2.39 or newer | `.AppImage`; also install the [udev rule](#linux) |
+
+There is no Windows download yet. GitHub builds an installer for every pull request, but the current
+version has not been tested on Windows; you can also [build it yourself](#windows).
+
 ## Using it
 
 Quit DX Light first; both apps would fight over the strip.
@@ -70,7 +83,7 @@ cargo run --release -p openglow
 | Distribution | Packages |
 |---|---|
 | Arch / CachyOS | `clang pkgconf libpipewire libxcb libxkbcommon libxkbcommon-x11 systemd-libs vulkan-icd-loader wayland` |
-| Debian / Ubuntu | `build-essential clang pkg-config libpipewire-0.3-dev libudev-dev libwayland-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
+| Debian / Ubuntu | `build-essential clang pkg-config libfontconfig1-dev libpipewire-0.3-dev libudev-dev libwayland-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1` |
 
 Your user needs access to the strip. The Arch and Debian packages arrange this; otherwise install the
 udev rule yourself:

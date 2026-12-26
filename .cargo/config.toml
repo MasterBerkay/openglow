@@ -1,0 +1,3 @@
+# Include the Visual C++ runtime, so OpenGlow also starts on PCs without it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
