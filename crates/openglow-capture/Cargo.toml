@@ -24,7 +24,6 @@ windows = { version = "0.62", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # xdg-desktop-portal ScreenCast (works on KDE, GNOME and wlroots with their portals).
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "screencast"] }
 pipewire = "0.10"
-tokio = { version = "1", features = ["rt-multi-thread"] }
 serde_json.workspace = true

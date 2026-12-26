@@ -12,7 +12,8 @@
 //! Display power-off has no portable signal. On KDE the screen only turns off
 //! after locking or via the screensaver, which both already turn the LEDs off.
 
-use futures_util::{Stream, StreamExt};
+use futures_util::StreamExt;
+use futures_util::stream::SelectAll;
 use openglow_core::engine::{Blackout, EngineController};
 use std::time::Duration;
 use zbus::{Connection, Proxy};
@@ -23,15 +24,8 @@ const OFF_TIMEOUT: Duration = Duration::from_millis(800);
 /// Starts the watcher thread. Call once.
 pub fn start(engine: EngineController) {
     let spawned = std::thread::Builder::new().name("openglow-power".into()).spawn(move || {
-        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(rt) => rt,
-            Err(e) => {
-                log::error!("power watcher: no async runtime: {e}");
-                return;
-            }
-        };
-        rt.block_on(async {
-            let (logind, screensaver) = tokio::join!(watch_logind(&engine), watch_screensaver(&engine));
+        zbus::block_on(async {
+            let (logind, screensaver) = futures_util::join!(watch_logind(&engine), watch_screensaver(&engine));
             if let Err(e) = logind {
                 log::warn!("sleep/shutdown/lock notifications unavailable: {e}");
             }
@@ -45,12 +39,11 @@ pub fn start(engine: EngineController) {
     }
 }
 
-/// Next item of an optional stream; never resolves without one.
-async fn next_of<S: Stream + Unpin>(stream: &mut Option<S>) -> Option<S::Item> {
-    match stream {
-        Some(s) => s.next().await,
-        None => std::future::pending().await,
-    }
+/// What logind tells us.
+enum Event {
+    Sleep(bool),
+    Shutdown(bool),
+    Locked(bool),
 }
 
 async fn take_inhibitor(manager: &Proxy<'_>) -> Option<zbus::OwnedFd> {
@@ -80,43 +73,39 @@ async fn watch_logind(engine: &EngineController) -> zbus::Result<()> {
     let conn = Connection::system().await?;
     let manager =
         Proxy::new(&conn, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager").await?;
-    let mut sleep = manager.receive_signal("PrepareForSleep").await?;
-    let mut shutdown = manager.receive_signal("PrepareForShutdown").await?;
+    let sleep = manager.receive_signal("PrepareForSleep").await?;
+    let shutdown = manager.receive_signal("PrepareForShutdown").await?;
     let mut inhibitor = take_inhibitor(&manager).await;
 
+    let mut events = SelectAll::new();
+    events.push(sleep.filter_map(async |msg| msg.body().deserialize().ok().map(Event::Sleep)).boxed_local());
+    events.push(shutdown.filter_map(async |msg| msg.body().deserialize().ok().map(Event::Shutdown)).boxed_local());
     let session = session_proxy(&conn, &manager).await;
-    let mut locked = match &session {
-        Some(s) => Some(s.receive_property_changed::<bool>("LockedHint").await),
-        None => None,
-    };
+    if let Some(session) = &session {
+        let locked = session.receive_property_changed::<bool>("LockedHint").await;
+        events.push(locked.filter_map(async |change| change.get().await.ok().map(Event::Locked)).boxed_local());
+    }
 
-    loop {
-        tokio::select! {
-            Some(msg) = sleep.next() => {
-                if msg.body().deserialize::<bool>()? {
-                    engine.blackout_and_wait(Blackout::Sleep, OFF_TIMEOUT);
-                    inhibitor = None; // let the suspend go ahead
-                } else {
-                    engine.blackout(Blackout::Sleep, false);
-                    inhibitor = take_inhibitor(&manager).await;
-                }
+    while let Some(event) = events.next().await {
+        match event {
+            Event::Sleep(true) => {
+                engine.blackout_and_wait(Blackout::Sleep, OFF_TIMEOUT);
+                inhibitor = None; // let the suspend go ahead
             }
-            Some(msg) = shutdown.next() => {
-                if msg.body().deserialize::<bool>()? {
-                    engine.blackout_and_wait(Blackout::Shutdown, OFF_TIMEOUT);
-                    inhibitor = None;
-                } else {
-                    // The shutdown was cancelled.
-                    engine.blackout(Blackout::Shutdown, false);
-                    inhibitor = take_inhibitor(&manager).await;
-                }
+            Event::Sleep(false) => {
+                engine.blackout(Blackout::Sleep, false);
+                inhibitor = take_inhibitor(&manager).await;
             }
-            Some(change) = next_of(&mut locked) => {
-                if let Ok(is_locked) = change.get().await {
-                    engine.blackout(Blackout::Locked, is_locked);
-                }
+            Event::Shutdown(true) => {
+                engine.blackout_and_wait(Blackout::Shutdown, OFF_TIMEOUT);
+                inhibitor = None;
             }
-            else => break,
+            Event::Shutdown(false) => {
+                // The shutdown was cancelled.
+                engine.blackout(Blackout::Shutdown, false);
+                inhibitor = take_inhibitor(&manager).await;
+            }
+            Event::Locked(locked) => engine.blackout(Blackout::Locked, locked),
         }
     }
     drop(inhibitor);
