@@ -21,6 +21,10 @@ Written entirely in Rust, with a [GPUI](https://gpui.rs) interface.
   compositor through PipeWire, at most 60 per second.
 * **One colour per LED** instead of one per 16×9 grid cell, averaged in linear light, with smoothing
   that does not depend on the frame rate.
+* **Real ambilight colours.** Coloured parts of the picture count for more than shadow and haze, colours
+  are converted to what an LED needs, and dim scenes are lifted, so a dark jungle gives a bright green
+  glow and a dimly lit face stays warm. New scenes show up at once while movement stays calm. Tune it
+  with **Vividness**.
 * **White stays white.** A power budget for the whole strip replaces DX Light's per-LED limit that
   turns white into grey, and extra saturation leaves white and grey alone.
 * **Ignores black bars**, also in paused videos and with titles or player controls inside the bars.

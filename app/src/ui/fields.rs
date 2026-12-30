@@ -7,6 +7,7 @@ pub enum Field {
     Brightness,
     Smoothing,
     Ambience,
+    Vividness,
     Saturation,
     Gamma,
     BlackLevel,
@@ -19,10 +20,11 @@ pub enum Field {
 }
 
 impl Field {
-    pub const ALL: [Field; 12] = [
+    pub const ALL: [Field; 13] = [
         Field::Brightness,
         Field::Smoothing,
         Field::Ambience,
+        Field::Vividness,
         Field::Saturation,
         Field::Gamma,
         Field::BlackLevel,
@@ -39,6 +41,7 @@ impl Field {
             Field::Brightness => "Brightness",
             Field::Smoothing => "Smoothing",
             Field::Ambience => "Ambience",
+            Field::Vividness => "Vividness",
             Field::Saturation => "Saturation",
             Field::Gamma => "Contrast",
             Field::BlackLevel => "Black level",
@@ -54,16 +57,19 @@ impl Field {
     /// Minimum, maximum and step of the slider.
     pub fn range(self) -> (f32, f32, f32) {
         match self {
-            Field::Smoothing => (0., 600., 5.),
+            Field::Smoothing => (0., 1000., 5.),
             Field::Saturation => (0., 2., 0.01),
             Field::Gamma => (0.5, 2.5, 0.05),
             Field::BlackLevel => (0., 0.2, 0.005),
             Field::Fps => (15., 120., 1.),
             Field::PowerLimit => (0.05, 1., 0.01),
             Field::Depth => (0.03, 0.4, 0.01),
-            Field::Brightness | Field::Ambience | Field::Red | Field::Green | Field::Blue => {
-                (0., 1., 0.01)
-            }
+            Field::Brightness
+            | Field::Ambience
+            | Field::Vividness
+            | Field::Red
+            | Field::Green
+            | Field::Blue => (0., 1., 0.01),
         }
     }
 
@@ -72,6 +78,7 @@ impl Field {
             Field::Brightness => s.brightness,
             Field::Smoothing => s.smoothing_ms,
             Field::Ambience => s.ambience,
+            Field::Vividness => s.vivid,
             Field::Saturation => s.saturation,
             Field::Gamma => s.gamma,
             Field::BlackLevel => s.black_level,
@@ -89,6 +96,7 @@ impl Field {
             Field::Brightness => s.brightness = value,
             Field::Smoothing => s.smoothing_ms = value,
             Field::Ambience => s.ambience = value,
+            Field::Vividness => s.vivid = value,
             Field::Saturation => s.saturation = value,
             Field::Gamma => s.gamma = value,
             Field::BlackLevel => s.black_level = value,

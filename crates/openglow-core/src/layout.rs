@@ -50,7 +50,7 @@ impl Default for Layout {
                 Edge { side: Side::Right, count: 17 },
             ],
             clockwise: true,
-            depth: 0.12,
+            depth: 0.2,
         }
     }
 }

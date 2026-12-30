@@ -509,7 +509,7 @@ impl MainView {
                     button.small().tooltip(tooltip).on_click(cx.listener(
                         move |view, _, window, cx| {
                             Self::change(cx, |s| {
-                                s.smoothing_ms = if movie { 280. } else { 40. };
+                                s.smoothing_ms = if movie { 500. } else { 40. };
                                 s.letterbox |= movie;
                             });
                             view.sync_slider(Field::Smoothing, window, cx);
@@ -706,8 +706,13 @@ impl MainView {
         vec![
             self.slider(Field::Smoothing, settings, cx),
             with_hint(
+                self.slider(Field::Vividness, settings, cx),
+                "Brings out the colours in the picture and brightens dim scenes.",
+                cx,
+            ),
+            with_hint(
                 self.slider(Field::Ambience, settings, cx),
-                "Mixes the average colour of the whole picture into every LED.",
+                "Adds light from the whole picture, so dark edges glow along with the scene.",
                 cx,
             ),
             self.slider(Field::Saturation, settings, cx),
