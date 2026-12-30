@@ -68,9 +68,12 @@ pub struct Settings {
     pub color_order: ColorOrder,
     /// Ignore black bars (letterbox/pillarbox) when sampling.
     pub letterbox: bool,
-    /// How much of the whole picture's average colour is mixed into every LED (0..1).
+    /// How much light the whole picture adds to every LED (0..1).
     /// 0 = pure edge ambilight; higher = the whole room takes on the scene's mood.
     pub ambience: f32,
+    /// How strongly the picture's colours are brought out (0..1). 0 = the plain average
+    /// of the screen; higher = purer and, in dim scenes, brighter colours.
+    pub vivid: f32,
     pub layout: Layout,
 }
 
@@ -82,15 +85,16 @@ impl Default for Settings {
             monitor: None,
             fps: 60,
             brightness: 1.0,
-            smoothing_ms: 60.0,
-            saturation: 1.15,
-            gamma: 1.2,
+            smoothing_ms: 500.0,
+            saturation: 1.3,
+            gamma: 1.3,
             black_level: 0.04,
             power_limit: 0.33,
             white_balance: [1.0, 1.0, 1.0],
             color_order: ColorOrder::Rgb,
             letterbox: true,
-            ambience: 0.25,
+            ambience: 0.05,
+            vivid: 0.8,
             layout: Layout::default(),
         }
     }
@@ -106,6 +110,7 @@ impl Settings {
         self.gamma = self.gamma.clamp(0.3, 3.0);
         self.black_level = self.black_level.clamp(0.0, 0.5);
         self.ambience = self.ambience.clamp(0.0, 1.0);
+        self.vivid = self.vivid.clamp(0.0, 1.0);
         self.power_limit = self.power_limit.clamp(0.05, 1.0);
         for g in &mut self.white_balance {
             *g = g.clamp(0.0, 1.0);
