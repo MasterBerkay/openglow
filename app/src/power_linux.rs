@@ -9,9 +9,16 @@
 //!   lockers set it).
 //! * `org.freedesktop.ScreenSaver.ActiveChanged` (session bus) – screensaver.
 //!
+//! A desktop that shuts down from its own menu (KDE, for one) ends the session
+//! first, so the app is told to stop with SIGTERM before logind announces
+//! anything. [`quit_on_signals`] covers that, and logging out.
+//!
 //! Display power-off has no portable signal. On KDE the screen only turns off
 //! after locking or via the screensaver, which both already turn the LEDs off.
 
+use crate::AppEvent;
+use async_channel::Sender;
+use async_signal::{Signal, Signals};
 use futures_util::StreamExt;
 use futures_util::stream::SelectAll;
 use openglow_core::engine::{Blackout, EngineController};
@@ -39,6 +46,33 @@ pub fn start(engine: EngineController) {
         });
     if let Err(e) = spawned {
         log::error!("could not start the power watcher: {e}");
+    }
+}
+
+/// Turns the LEDs off and quits when the system asks us to stop. Call once.
+///
+/// The LEDs go off from this thread, so that also works when the UI is busy.
+pub fn quit_on_signals(engine: EngineController, events: Sender<AppEvent>) {
+    let mut signals = match Signals::new([Signal::Term, Signal::Int, Signal::Hup]) {
+        Ok(signals) => signals,
+        Err(e) => {
+            log::warn!("cannot turn the LEDs off when asked to stop: {e}");
+            return;
+        }
+    };
+    let spawned = std::thread::Builder::new()
+        .name("openglow-signals".into())
+        .spawn(move || {
+            zbus::block_on(async {
+                while let Some(signal) = signals.next().await {
+                    log::info!("asked to stop: {signal:?}");
+                    engine.blackout_and_wait(Blackout::Shutdown, OFF_TIMEOUT);
+                    let _ = events.try_send(AppEvent::Quit);
+                }
+            });
+        });
+    if let Err(e) = spawned {
+        log::error!("could not start the signal watcher: {e}");
     }
 }
 
