@@ -4743,7 +4743,7 @@ dependencies = [
 
 [[package]]
 name = "openglow"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-channel",
  "async-signal",
@@ -4769,7 +4769,7 @@ dependencies = [
 
 [[package]]
 name = "openglow-capture"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ashpd 0.14.3",
  "log",
@@ -4782,7 +4782,7 @@ dependencies = [
 
 [[package]]
 name = "openglow-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hidapi",
  "log",
