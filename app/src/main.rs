@@ -50,6 +50,8 @@ fn main() {
                 .join("dev.openglow.app");
             let backend = Backend::start(config_dir);
             power::start(backend.controller());
+            #[cfg(target_os = "linux")]
+            power::quit_on_signals(backend.controller(), events_tx.clone());
             cx.set_global(backend);
 
             match tray::create(events_tx) {

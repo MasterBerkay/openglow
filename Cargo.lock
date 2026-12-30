@@ -4746,6 +4746,7 @@ name = "openglow"
 version = "0.2.0"
 dependencies = [
  "async-channel",
+ "async-signal",
  "auto-launch",
  "dirs",
  "embed-resource",

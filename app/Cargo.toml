@@ -39,6 +39,8 @@ windows = { version = "0.62", features = [
 # D-Bus: logind (sleep, shutdown, lock), the freedesktop screensaver and single instance.
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-util = "0.3"
+# SIGTERM: the desktop stops the app before logind announces the shutdown.
+async-signal = "0.2"
 
 [build-dependencies]
 embed-resource = "3"
