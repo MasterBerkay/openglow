@@ -33,7 +33,7 @@ impl Global for Tray {}
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
-    let (events_tx, events) = async_channel::unbounded();
+    let (events_tx, requests) = async_channel::unbounded();
     if !instance::acquire(events_tx.clone()) {
         return;
     }
@@ -48,7 +48,11 @@ fn main() {
             let config_dir = dirs::config_dir()
                 .unwrap_or_default()
                 .join("dev.openglow.app");
-            let backend = Backend::start(config_dir);
+            let events = events_tx.clone();
+            let backend = Backend::start(config_dir, move || {
+                // OpenGlow may be hidden in the tray: show what went wrong.
+                let _ = events.try_send(AppEvent::Show);
+            });
             power::start(backend.controller());
             #[cfg(target_os = "linux")]
             power::quit_on_signals(backend.controller(), events_tx.clone());
@@ -60,7 +64,7 @@ fn main() {
             }
 
             cx.spawn(async move |cx| {
-                while let Ok(event) = events.recv().await {
+                while let Ok(event) = requests.recv().await {
                     cx.update(|cx| match event {
                         AppEvent::Show => ui::show_window(cx),
                         AppEvent::Quit => {
