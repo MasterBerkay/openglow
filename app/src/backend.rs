@@ -2,7 +2,7 @@
 
 use crate::autostart::Autostart;
 use gpui::{App, BorrowAppContext as _, Global, Task};
-use openglow_capture::{PlatformCapture, ScreenSelector};
+use openglow_capture::{PlatformCapture, ScreenSelector, WrongScreen};
 use openglow_core::Settings;
 use openglow_core::engine::{EngineController, EngineHandle, Status};
 use std::io;
@@ -24,8 +24,9 @@ pub struct Backend {
 impl Global for Backend {}
 
 impl Backend {
-    /// Loads the settings and starts syncing.
-    pub fn start(config_dir: PathBuf) -> Self {
+    /// Loads the settings and starts syncing. `on_wrong_screen` is called when
+    /// the user shares another screen than the one in the settings.
+    pub fn start(config_dir: PathBuf, on_wrong_screen: impl Fn() + Send + Sync + 'static) -> Self {
         let settings_path = config_dir.join("settings.json");
         let first_run = !settings_path.exists();
         let settings = load(&settings_path);
@@ -41,6 +42,7 @@ impl Backend {
         }
         let capture = PlatformCapture::default().with_state_dir(config_dir);
         let selector = capture.selector();
+        selector.on_wrong_screen(on_wrong_screen);
         let engine = EngineHandle::spawn(settings.clone(), Box::new(capture));
         Self {
             engine,
@@ -72,6 +74,12 @@ impl Backend {
     pub fn reselect_screen(&self) {
         self.selector.reselect();
         self.engine.restart_capture();
+    }
+
+    /// The other screen that was shared, while that keeps the strip from
+    /// following the screen.
+    pub fn wrong_screen(&self) -> Option<WrongScreen> {
+        self.selector.wrong_screen()
     }
 
     /// Writes unsaved settings, turns the LEDs off and stops syncing.

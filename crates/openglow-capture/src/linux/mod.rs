@@ -11,7 +11,7 @@ pub mod monitors;
 mod stream;
 mod tokens;
 
-use crate::PlatformCapture;
+use crate::{PlatformCapture, WrongScreen};
 use openglow_core::color::Frame;
 use openglow_core::engine::{CaptureError, FrameSource};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,10 +35,31 @@ struct PortalInner {
     /// Bumped when a running request is abandoned; a worker whose generation
     /// is no longer current must not touch the shared state any more.
     generation: u64,
-    /// The user closed the picker for this monitor choice. We don't ask again
-    /// until another display is chosen in the settings (or the app restarts),
-    /// otherwise the picker would pop up every second.
-    declined: Option<String>,
+    /// The answer to the picker for this monitor choice was no use. We don't ask
+    /// again until another display is chosen in the settings (or the app
+    /// restarts), otherwise the picker would pop up every second.
+    refused: Option<(String, Refusal)>,
+    /// Called when the user shared another screen than the chosen one.
+    on_wrong_screen: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// An answer to the screen picker that OpenGlow cannot use.
+#[derive(Clone, Debug, PartialEq)]
+enum Refusal {
+    /// The user closed the picker.
+    Declined,
+    WrongScreen(WrongScreen),
+}
+
+impl Refusal {
+    fn message(&self) -> String {
+        match self {
+            Refusal::Declined => {
+                "screen sharing was declined; use \"Choose again\" or pick another display".into()
+            }
+            Refusal::WrongScreen(w) => w.to_string(),
+        }
+    }
 }
 
 impl PortalState {
@@ -49,19 +70,17 @@ impl PortalState {
             if since.elapsed() < PORTAL_TIMEOUT {
                 return Err(CaptureError::Failed(
                     "waiting for the screen selection: answer the screen sharing window, \
-                     or use \"Choose screen again\""
+                     or use \"Choose again\""
                         .into(),
                 ));
             }
             log::warn!("the screen sharing portal did not answer; asking again");
             p.generation += 1;
         }
-        if p.declined.as_deref() == Some(key) {
-            return Err(CaptureError::Failed(
-                "screen sharing was declined; use \"Choose screen again\" or pick another display".into(),
-            ));
+        if let Some((_, refusal)) = p.refused.as_ref().filter(|(refused, _)| refused == key) {
+            return Err(CaptureError::Failed(refusal.message()));
         }
-        p.declined = None;
+        p.refused = None;
         p.busy = Some(Instant::now());
         Ok(p.generation)
     }
@@ -71,15 +90,31 @@ impl PortalState {
         self.0.lock().unwrap().generation == generation
     }
 
-    fn finish(&self, generation: u64, key: &str, declined: bool) {
+    fn finish(&self, generation: u64, key: &str, refusal: Option<Refusal>) {
         let mut p = self.0.lock().unwrap();
         if p.generation != generation {
             return; // abandoned: a newer request owns the state
         }
         p.busy = None;
-        if declined {
-            p.declined = Some(key.to_string());
+        let wrong_screen = matches!(refusal, Some(Refusal::WrongScreen(_)));
+        p.refused = refusal.map(|r| (key.to_string(), r));
+        let notify = p.on_wrong_screen.clone().filter(|_| wrong_screen);
+        drop(p); // the callback may look at the state
+        if let Some(notify) = notify {
+            notify();
         }
+    }
+
+    /// The other screen the user shared, while that is why nothing is captured.
+    pub fn wrong_screen(&self) -> Option<WrongScreen> {
+        match &self.0.lock().unwrap().refused {
+            Some((_, Refusal::WrongScreen(w))) => Some(w.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn on_wrong_screen(&self, notify: impl Fn() + Send + Sync + 'static) {
+        self.0.lock().unwrap().on_wrong_screen = Some(Arc::new(notify));
     }
 
     /// Forgets every pending request and refusal, so the next open asks again.
@@ -87,7 +122,7 @@ impl PortalState {
         let mut p = self.0.lock().unwrap();
         p.generation += 1;
         p.busy = None;
-        p.declined = None;
+        p.refused = None;
     }
 }
 
@@ -167,7 +202,7 @@ impl PortalSource {
             .name("openglow-screencast".into())
             .spawn(move || stream::run(config, worker_shared, quit_rx, portal));
         if let Err(e) = spawned {
-            cap.portal.finish(generation, &key, false);
+            cap.portal.finish(generation, &key, None);
             return Err(CaptureError::Failed(format!("could not start the capture thread: {e}")));
         }
         Ok(Self { shared, quit, seen: 0, buf: Vec::new(), width: 0, height: 0 })
@@ -232,9 +267,9 @@ mod tests {
         let second = p.begin("").unwrap();
         assert_ne!(first, second);
         // The abandoned worker finishing late must not clear the new request.
-        p.finish(first, "", false);
+        p.finish(first, "", None);
         assert!(p.begin("").is_err());
-        p.finish(second, "", false);
+        p.finish(second, "", None);
         assert!(p.begin("").is_ok());
     }
 
@@ -242,11 +277,51 @@ mod tests {
     fn declined_is_not_asked_again_for_the_same_display() {
         let p = PortalState::default();
         let g = p.begin("DP-1").unwrap();
-        p.finish(g, "DP-1", true);
+        p.finish(g, "DP-1", Some(Refusal::Declined));
         assert!(p.begin("DP-1").is_err());
         let g = p.begin("DP-2").unwrap();
-        p.finish(g, "DP-2", false);
+        p.finish(g, "DP-2", None);
         p.reset();
         assert!(p.begin("DP-1").is_ok());
+    }
+
+    fn wrong() -> WrongScreen {
+        WrongScreen { picked: "DP-2".into(), wanted: "DP-1".into() }
+    }
+
+    #[test]
+    fn a_wrong_screen_is_not_asked_again_until_the_user_acts() {
+        let p = PortalState::default();
+        let g = p.begin("").unwrap();
+        p.finish(g, "", Some(Refusal::WrongScreen(wrong())));
+        for _ in 0..3 {
+            assert!(p.begin("").is_err(), "the picker would pop up again");
+        }
+        assert_eq!(p.wrong_screen(), Some(wrong()));
+        // Another display in the settings.
+        assert!(p.begin("DP-2").is_ok());
+        assert_eq!(p.wrong_screen(), None);
+        // "Choose again".
+        let p = PortalState::default();
+        let g = p.begin("").unwrap();
+        p.finish(g, "", Some(Refusal::WrongScreen(wrong())));
+        p.reset();
+        assert_eq!(p.wrong_screen(), None);
+        assert!(p.begin("").is_ok());
+    }
+
+    #[test]
+    fn the_app_hears_about_a_wrong_screen_once() {
+        let p = PortalState::default();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (seen, state) = (calls.clone(), p.clone());
+        p.on_wrong_screen(move || {
+            assert!(state.wrong_screen().is_some());
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        let g = p.begin("").unwrap();
+        p.finish(g, "", Some(Refusal::WrongScreen(wrong())));
+        let _ = p.begin("");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

@@ -70,7 +70,8 @@ and check it with **Test pattern**.
   (`xdg-desktop-portal-kde`, `-gnome` or `-wlr`). Developed on CachyOS with KDE Plasma 6; GNOME and
   wlroots compositors should work too.
 * The first time, the system asks which screen to share. Pick the one set in OpenGlow; the choice is
-  remembered. **Choose again** next to the display shows the picker again.
+  remembered. **Choose again** next to the display shows the picker again. If you share another screen,
+  OpenGlow says so and offers to use that one instead.
 * If OpenRGB controls your other lights, disable its "Robobloq Monitor Light Strip" detector.
 * Turning the screen off through power management without locking does not turn the LEDs off.
 * Settings are in `~/.config/dev.openglow.app/`. On Windows they are in `%APPDATA%\dev.openglow.app\`.

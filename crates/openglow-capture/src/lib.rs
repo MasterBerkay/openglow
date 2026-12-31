@@ -29,6 +29,19 @@ pub struct MonitorInfo {
     pub hdr: bool,
 }
 
+/// Linux: the user shared another screen than the one chosen in OpenGlow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrongScreen {
+    pub picked: String,
+    pub wanted: String,
+}
+
+impl std::fmt::Display for WrongScreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "you shared {}, but OpenGlow is set to {}", self.picked, self.wanted)
+    }
+}
+
 /// Lists the monitors that can be captured.
 pub fn list_monitors() -> Vec<MonitorInfo> {
     #[cfg(windows)]
@@ -103,6 +116,23 @@ impl ScreenSelector {
     pub fn reselect(&self) {
         #[cfg(target_os = "linux")]
         linux::reselect(&self.portal, self.state_dir.clone());
+    }
+
+    /// The other screen the user shared, while that is why nothing is captured.
+    pub fn wrong_screen(&self) -> Option<WrongScreen> {
+        #[cfg(target_os = "linux")]
+        return self.portal.wrong_screen();
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    /// Calls `notify` (on a background thread) when the user shares another
+    /// screen than the chosen one.
+    pub fn on_wrong_screen(&self, notify: impl Fn() + Send + Sync + 'static) {
+        #[cfg(target_os = "linux")]
+        self.portal.on_wrong_screen(notify);
+        #[cfg(not(target_os = "linux"))]
+        let _ = notify;
     }
 }
 

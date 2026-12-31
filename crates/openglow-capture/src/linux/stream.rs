@@ -1,9 +1,10 @@
 //! Worker thread: portal negotiation, then the PipeWire stream.
 
 use super::downscale::{Downscaler, Order};
-use super::monitors;
+use super::monitors::{self, Output};
 use super::tokens::TokenStore;
-use super::{Ended, PortalState, Shared};
+use super::{Ended, PortalState, Refusal, Shared};
+use crate::WrongScreen;
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::zbus::block_on;
 use ashpd::desktop::{PersistMode, ResponseError, Session};
@@ -35,8 +36,19 @@ struct Opened {
 enum PortalFailure {
     Declined,
     /// The user picked another screen than the one set in OpenGlow.
-    WrongScreen(String),
+    WrongScreen(WrongScreen),
     Other(String),
+}
+
+impl PortalFailure {
+    /// Set when asking again would only show the same picker again.
+    fn refusal(&self) -> Option<Refusal> {
+        match self {
+            PortalFailure::Declined => Some(Refusal::Declined),
+            PortalFailure::WrongScreen(w) => Some(Refusal::WrongScreen(w.clone())),
+            PortalFailure::Other(_) => None,
+        }
+    }
 }
 
 impl From<ashpd::Error> for PortalFailure {
@@ -50,7 +62,7 @@ impl From<ashpd::Error> for PortalFailure {
 
 pub fn run(config: Config, shared: Arc<Shared>, quit_rx: pw::channel::Receiver<()>, portal: PortalState) {
     let opened = block_on(open_portal(&config, &portal));
-    portal.finish(config.generation, &config.key, matches!(opened, Err(PortalFailure::Declined)));
+    portal.finish(config.generation, &config.key, opened.as_ref().err().and_then(PortalFailure::refusal));
     if !portal.is_current(config.generation) {
         // Given up on (timeout or "choose screen again"); a newer request took over.
         if let Ok(o) = opened {
@@ -62,15 +74,12 @@ pub fn run(config: Config, shared: Arc<Shared>, quit_rx: pw::channel::Receiver<(
         Ok(o) => o,
         Err(PortalFailure::Declined) => {
             log::info!("screen sharing was declined");
-            shared.end(Ended::Failed(
-                "screen sharing was declined; choose the display again in the settings".into(),
-            ));
+            shared.end(Ended::Failed(Refusal::Declined.message()));
             return;
         }
-        Err(PortalFailure::WrongScreen(e)) => {
-            // Not "declined": the engine retries in a second and the picker shows again.
-            log::warn!("{e}");
-            shared.end(Ended::Failed(e));
+        Err(PortalFailure::WrongScreen(w)) => {
+            log::warn!("{w}");
+            shared.end(Ended::Failed(w.to_string()));
             return;
         }
         Err(PortalFailure::Other(e)) => {
@@ -118,11 +127,10 @@ async fn open_portal(config: &Config, portal: &PortalState) -> Result<Opened, Po
         .first()
         .cloned()
         .ok_or_else(|| PortalFailure::Other("the portal returned no screen".into()))?;
-    if let Err(e) = check_choice(config, stream.position(), stream.size()) {
-        // Forget the token, or the wrong screen would be restored every time.
-        config.tokens.set(&config.key, None);
+    let outputs = monitors::outputs();
+    if let Err(wrong) = check_choice(&outputs, config.monitor.as_deref(), stream.position(), stream.size()) {
         let _ = session.close().await;
-        return Err(PortalFailure::WrongScreen(e));
+        return Err(wrong_choice(&config.tokens, &config.key, wrong, token.is_some(), streams.restore_token()));
     }
     let fd = proxy.open_pipe_wire_remote(&session, Default::default()).await?;
     log::info!("screen sharing started (PipeWire node {})", stream.pipe_wire_node_id());
@@ -131,19 +139,22 @@ async fn open_portal(config: &Config, portal: &PortalState) -> Result<Opened, Po
 
 /// The portal lets the user pick any screen. Refuse a pick that is clearly
 /// another screen than the one chosen in OpenGlow (matched on position and size).
-fn check_choice(config: &Config, position: Option<(i32, i32)>, size: Option<(i32, i32)>) -> Result<(), String> {
+fn check_choice(
+    outputs: &[Output],
+    monitor: Option<&str>,
+    position: Option<(i32, i32)>,
+    size: Option<(i32, i32)>,
+) -> Result<(), WrongScreen> {
     let (Some((x, y)), Some((w, h))) = (position, size) else { return Ok(()) };
-    let outputs = monitors::outputs();
     let picked = outputs.iter().find(|o| o.x == x && o.y == y && o.width as i32 == w && o.height as i32 == h);
-    let wanted = match &config.monitor {
-        Some(name) => outputs.iter().find(|o| &o.name == name),
+    let wanted = match monitor {
+        Some(name) => outputs.iter().find(|o| o.name == name),
         None => outputs.iter().find(|o| o.primary),
     };
     match (picked, wanted) {
-        (Some(p), Some(want)) if p.name != want.name => Err(format!(
-            "screen {} was shared, but OpenGlow is set to {}: choose {} in the screen sharing window",
-            p.name, want.name, want.name
-        )),
+        (Some(p), Some(want)) if p.name != want.name => {
+            Err(WrongScreen { picked: p.name.clone(), wanted: want.name.clone() })
+        }
         (Some(p), _) => {
             log::info!("capturing {}", p.name);
             Ok(())
@@ -153,6 +164,28 @@ fn check_choice(config: &Config, position: Option<(i32, i32)>, size: Option<(i32
             Ok(())
         }
     }
+}
+
+/// What to do after another screen than the chosen one was shared.
+fn wrong_choice(
+    tokens: &TokenStore,
+    key: &str,
+    wrong: WrongScreen,
+    restored: bool,
+    token: Option<&str>,
+) -> PortalFailure {
+    // Forget the token, or the wrong screen would be restored every time.
+    tokens.set(key, None);
+    if restored {
+        // Restored without a picker, e.g. after the screens were rearranged:
+        // let the user choose once.
+        return PortalFailure::Other(wrong.to_string());
+    }
+    // Should the user switch to the picked screen, no second picker is needed.
+    if token.is_some() {
+        tokens.set(&wrong.picked, token);
+    }
+    PortalFailure::WrongScreen(wrong)
 }
 
 struct StreamData {
@@ -329,4 +362,54 @@ fn format_pod(max_fps: u32) -> Vec<u8> {
         .expect("serialize format pod")
         .0
         .into_inner()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(name: &str, x: i32, primary: bool) -> Output {
+        Output { name: name.into(), x, y: 0, width: 2560, height: 1440, primary, hdr: false }
+    }
+
+    fn wrong() -> WrongScreen {
+        WrongScreen { picked: "DP-2".into(), wanted: "DP-1".into() }
+    }
+
+    fn tokens(test: &str) -> TokenStore {
+        let dir = std::env::temp_dir().join(format!("openglow-choice-{}-{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        TokenStore::new(Some(dir))
+    }
+
+    #[test]
+    fn sharing_another_screen_than_the_chosen_one_is_noticed() {
+        let outputs = [output("DP-1", 2560, true), output("DP-2", 0, false)];
+        let (left, right, size) = (Some((0, 0)), Some((2560, 0)), Some((2560, 1440)));
+        assert_eq!(check_choice(&outputs, None, left, size), Err(wrong()));
+        assert_eq!(check_choice(&outputs, None, right, size), Ok(()));
+        assert_eq!(check_choice(&outputs, Some("DP-2"), left, size), Ok(()));
+        // Portals that don't say which screen it is get the benefit of the doubt.
+        assert_eq!(check_choice(&outputs, None, None, None), Ok(()));
+    }
+
+    #[test]
+    fn a_wrong_pick_is_kept_for_the_screen_that_was_picked() {
+        let tokens = tokens("kept");
+        tokens.set("", Some("new"));
+        let failure = wrong_choice(&tokens, "", wrong(), false, Some("new"));
+        assert_eq!(failure.refusal(), Some(Refusal::WrongScreen(wrong())));
+        assert_eq!(tokens.get(""), None);
+        // Switching to that screen needs no second picker.
+        assert_eq!(tokens.get("DP-2").as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn a_remembered_screen_that_became_wrong_is_asked_for_again() {
+        let tokens = tokens("stale");
+        tokens.set("", Some("new"));
+        // The user saw no picker, so this is no refusal: show it once.
+        assert_eq!(wrong_choice(&tokens, "", wrong(), true, Some("new")).refusal(), None);
+        assert_eq!(tokens.get(""), None);
+    }
 }

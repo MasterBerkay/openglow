@@ -30,7 +30,7 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Root, Sizable as _,
     StyledExt as _, Theme, ThemeMode, WindowExt as _, h_flex, v_flex,
 };
-use openglow_capture::MonitorInfo;
+use openglow_capture::{MonitorInfo, WrongScreen};
 use openglow_core::Settings;
 use openglow_core::config::{ColorOrder, Mode};
 use openglow_core::engine::{Blackout, Status};
@@ -165,6 +165,15 @@ impl<T: Clone + PartialEq> SearchableListItem for Choice<T> {
 
 type ChoiceState<T> = Entity<SelectState<Vec<Choice<T>>>>;
 
+/// Why the strip is off or not following the screen.
+#[derive(Clone)]
+struct Notice {
+    text: String,
+    color: Hsla,
+    /// Set if the user shared another screen than the chosen one.
+    wrong_screen: Option<WrongScreen>,
+}
+
 struct MainView {
     status: Status,
     monitors: Vec<MonitorInfo>,
@@ -180,7 +189,7 @@ struct MainView {
     /// ends that.
     follow: Option<Follow>,
     /// Kept while the notice folds away.
-    last_notice: Option<(String, Hsla)>,
+    last_notice: Option<Notice>,
     sliders: Vec<(Field, Entity<SliderState>)>,
     display: ChoiceState<Option<String>>,
     color_order: ChoiceState<ColorOrder>,
@@ -447,7 +456,18 @@ impl MainView {
     }
 
     /// Why the strip is off or not following the screen, if that is the case.
-    fn notice(&self, cx: &App) -> Option<(String, Hsla)> {
+    fn notice(&self, cx: &App) -> Option<Notice> {
+        let settings = Self::settings(cx);
+        if settings.mode == Mode::Screen
+            && self.status.error.is_some()
+            && let Some(wrong) = cx.global::<Backend>().wrong_screen()
+        {
+            return Some(Notice {
+                text: wrong_screen_text(&wrong, settings.monitor.is_none()),
+                color: cx.theme().foreground,
+                wrong_screen: Some(wrong),
+            });
+        }
         let (text, color) = if let Some(error) = &self.status.error {
             (error.clone(), cx.theme().danger)
         } else if !self.status.blackout.is_empty() {
@@ -464,7 +484,43 @@ impl MainView {
         } else {
             return None;
         };
-        Some((text, color))
+        Some(Notice {
+            text,
+            color,
+            wrong_screen: None,
+        })
+    }
+
+    /// Follows the screen the user shared instead of the one in the settings.
+    fn use_screen(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        Self::change(cx, |s| s.monitor = Some(name.to_string()));
+        self.monitors = openglow_capture::list_monitors();
+        self.build_controls(window, cx); // shows the new choice under Display
+    }
+
+    fn wrong_screen_buttons(&self, wrong: &WrongScreen, cx: &mut Context<Self>) -> Div {
+        let picked = wrong.picked.clone();
+        h_flex()
+            .pt_3()
+            .gap_2()
+            .justify_center()
+            .child(
+                Button::new("use-shared-screen")
+                    .label(format!("Use {}", display_name(&wrong.picked)))
+                    .primary()
+                    .small()
+                    .on_click(
+                        cx.listener(move |view, _, window, cx| {
+                            view.use_screen(&picked, window, cx)
+                        }),
+                    ),
+            )
+            .child(
+                Button::new("choose-screen-again")
+                    .label("Choose again")
+                    .small()
+                    .on_click(|_, _, cx| cx.global::<Backend>().reselect_screen()),
+            )
     }
 
     fn mode(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
@@ -945,16 +1001,20 @@ impl Render for MainView {
         let notice = self.notice(cx);
         let has_notice = notice.is_some();
         self.last_notice = notice.or(self.last_notice.take());
-        let notice = fold("notice", has_notice, window, cx, |_| {
+        let notice = fold("notice", has_notice, window, cx, |cx| {
             div()
                 .pt_4()
                 .text_sm()
                 .text_center()
-                .children(
-                    self.last_notice
-                        .clone()
-                        .map(|(text, color)| div().text_color(color).child(text)),
-                )
+                .children(self.last_notice.clone().map(|notice| {
+                    v_flex()
+                        .child(div().text_color(notice.color).child(notice.text))
+                        .children(
+                            notice
+                                .wrong_screen
+                                .map(|wrong| self.wrong_screen_buttons(&wrong, cx)),
+                        )
+                }))
                 .into_any_element()
         });
 
@@ -1085,6 +1145,19 @@ fn select<T: Clone + PartialEq + 'static>(
 }
 
 /// The primary display, every connected one, and the saved one if it is gone.
+fn wrong_screen_text(wrong: &WrongScreen, follows_primary: bool) -> String {
+    format!(
+        "You shared {}, but OpenGlow is set to {}{}.",
+        display_name(&wrong.picked),
+        display_name(&wrong.wanted),
+        if follows_primary {
+            ", your primary display"
+        } else {
+            ""
+        },
+    )
+}
+
 fn display_choices(monitors: &[MonitorInfo], saved: Option<&str>) -> Vec<Choice<Option<String>>> {
     let mut choices = vec![Choice {
         title: "Primary display".into(),
@@ -1182,6 +1255,22 @@ mod tests {
         assert_eq!(choices[2].value.as_deref(), Some("DP-2"));
         assert!(choices[2].title.contains("not connected"));
         assert_eq!(display_choices(&[monitor("DP-1")], Some("DP-1")).len(), 2);
+    }
+
+    #[test]
+    fn a_wrong_screen_is_explained() {
+        let wrong = WrongScreen {
+            picked: "DP-2".into(),
+            wanted: "DP-1".into(),
+        };
+        assert_eq!(
+            wrong_screen_text(&wrong, true),
+            "You shared DP-2, but OpenGlow is set to DP-1, your primary display."
+        );
+        assert_eq!(
+            wrong_screen_text(&wrong, false),
+            "You shared DP-2, but OpenGlow is set to DP-1."
+        );
     }
 
     #[test]
